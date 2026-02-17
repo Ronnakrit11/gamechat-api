@@ -31,10 +31,10 @@ func (h *Handler) Upload(c *fiber.Ctx) error {
 
 	// Validate file type
 	contentType := file.Header.Get("Content-Type")
-	if !isValidImageType(contentType) {
+	if !isValidFileType(contentType) {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error":   true,
-			"message": "Invalid file type. Only images are allowed.",
+			"message": "Invalid file type. Only images and PDF are allowed.",
 		})
 	}
 
@@ -82,12 +82,13 @@ func (h *Handler) Upload(c *fiber.Ctx) error {
 	})
 }
 
-func isValidImageType(contentType string) bool {
+func isValidFileType(contentType string) bool {
 	validTypes := map[string]bool{
-		"image/jpeg": true,
-		"image/png":  true,
-		"image/gif":  true,
-		"image/webp": true,
+		"image/jpeg":      true,
+		"image/png":       true,
+		"image/gif":       true,
+		"image/webp":      true,
+		"application/pdf": true,
 	}
 	return validTypes[contentType]
 }
