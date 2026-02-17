@@ -19,6 +19,8 @@ type Config struct {
 	OpenAIAPIKey          string
 	WAHABaseURL           string
 	WAHAAPIKey            string
+	GoogleClientID        string
+	GoogleClientSecret    string
 }
 
 func Load() *Config {
@@ -37,6 +39,8 @@ func Load() *Config {
 		OpenAIAPIKey:          getEnv("OPENAI_API_KEY", ""),
 		WAHABaseURL:           getEnv("WAHA_BASE_URL", "http://localhost:3000"),
 		WAHAAPIKey:            getEnv("WAHA_API_KEY", ""),
+		GoogleClientID:        getEnv("GOOGLE_CLIENT_ID", ""),
+		GoogleClientSecret:    getEnv("GOOGLE_CLIENT_SECRET", ""),
 	}
 }
 

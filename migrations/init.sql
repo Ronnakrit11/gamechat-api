@@ -589,3 +589,38 @@ CREATE TABLE IF NOT EXISTS documents (
 CREATE INDEX IF NOT EXISTS idx_documents_tenant_id ON documents(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_documents_document_type ON documents(tenant_id, document_type);
 CREATE INDEX IF NOT EXISTS idx_documents_created_at ON documents(created_at DESC);
+
+-- Google Calendar OAuth tokens per tenant
+CREATE TABLE IF NOT EXISTS google_calendar_tokens (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    google_email VARCHAR(255),
+    access_token TEXT NOT NULL,
+    refresh_token TEXT NOT NULL,
+    token_expiry TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_google_cal_tokens_tenant ON google_calendar_tokens(tenant_id);
+
+-- Bookings table
+CREATE TABLE IF NOT EXISTS bookings (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    conversation_id UUID,
+    google_event_id VARCHAR(255),
+    title VARCHAR(500) NOT NULL,
+    description TEXT DEFAULT '',
+    customer_name VARCHAR(255) DEFAULT '',
+    customer_phone VARCHAR(100) DEFAULT '',
+    start_time TIMESTAMP WITH TIME ZONE NOT NULL,
+    end_time TIMESTAMP WITH TIME ZONE NOT NULL,
+    channel_type VARCHAR(50) DEFAULT '',
+    channel_name VARCHAR(255) DEFAULT '',
+    status VARCHAR(50) DEFAULT 'confirmed',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_bookings_tenant ON bookings(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_bookings_start ON bookings(start_time);
+CREATE INDEX IF NOT EXISTS idx_bookings_conversation ON bookings(conversation_id);

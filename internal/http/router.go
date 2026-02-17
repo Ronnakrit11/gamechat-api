@@ -19,6 +19,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/aiknowledge"
 	"github.com/ronnakrit/chat-api/internal/modules/aisettings"
 	"github.com/ronnakrit/chat-api/internal/modules/auth"
+	"github.com/ronnakrit/chat-api/internal/modules/booking"
 	"github.com/ronnakrit/chat-api/internal/modules/broadcast"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/facebook"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/instagram"
@@ -723,6 +724,29 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 	documentGroup.Get("/:id", documentHandler.Get)
 	documentGroup.Put("/:id/status", documentHandler.UpdateStatus)
 	documentGroup.Delete("/:id", documentHandler.Delete)
+
+	// Booking routes
+	bookingRepo := booking.NewRepository(db)
+	bookingService := booking.NewService(bookingRepo, cfg)
+	bookingHandler := booking.NewHandler(bookingService)
+
+	// Google OAuth routes
+	googleGroup := api.Group("/google", middleware.Protected(cfg.JWTSecret))
+	googleGroup.Get("/auth-url", bookingHandler.GetAuthURL)
+	googleGroup.Get("/status", bookingHandler.GetConnectionStatus)
+	googleGroup.Delete("/disconnect", bookingHandler.Disconnect)
+
+	// Google OAuth callback (public - no auth required)
+	api.Get("/google/callback", bookingHandler.OAuthCallback)
+
+	// Booking CRUD routes
+	bookingGroup := api.Group("/bookings", middleware.Protected(cfg.JWTSecret))
+	bookingGroup.Get("/calendar-events", bookingHandler.GetCalendarEvents)
+	bookingGroup.Get("/free-slots", bookingHandler.GetFreeSlots)
+	bookingGroup.Get("/", bookingHandler.ListBookings)
+	bookingGroup.Post("/", bookingHandler.CreateBooking)
+	bookingGroup.Get("/:id", bookingHandler.GetBooking)
+	bookingGroup.Put("/:id/cancel", bookingHandler.CancelBooking)
 
 	// Follow-up Flow routes
 	followUpRepo := followup.NewRepository(db)
