@@ -1,0 +1,234 @@
+package facebook
+
+import (
+	"encoding/json"
+	"log"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
+	"github.com/ronnakrit/chat-api/internal/realtime"
+	"github.com/ronnakrit/chat-api/internal/storage"
+)
+
+type BotAutoReplyFunc func(conversationID, tenantID, customerMessage string)
+
+type WebhookHandler struct {
+	repo         *Repository
+	hub          *realtime.Hub
+	r2           *storage.R2Storage
+	botAutoReply BotAutoReplyFunc
+}
+
+func NewWebhookHandler(repo *Repository, hub *realtime.Hub, r2 *storage.R2Storage) *WebhookHandler {
+	return &WebhookHandler{
+		repo: repo,
+		hub:  hub,
+		r2:   r2,
+	}
+}
+
+func (h *WebhookHandler) SetBotAutoReply(fn BotAutoReplyFunc) {
+	h.botAutoReply = fn
+}
+
+type WebhookEvent struct {
+	Object string `json:"object"`
+	Entry  []struct {
+		ID        string `json:"id"`
+		Time      int64  `json:"time"`
+		Messaging []struct {
+			Sender struct {
+				ID string `json:"id"`
+			} `json:"sender"`
+			Recipient struct {
+				ID string `json:"id"`
+			} `json:"recipient"`
+			Timestamp int64 `json:"timestamp"`
+			Message   *struct {
+				Mid         string `json:"mid"`
+				Text        string `json:"text"`
+				Attachments []struct {
+					Type    string `json:"type"`
+					Payload struct {
+						URL string `json:"url"`
+					} `json:"payload"`
+				} `json:"attachments"`
+			} `json:"message"`
+			Postback *struct {
+				Title   string `json:"title"`
+				Payload string `json:"payload"`
+			} `json:"postback"`
+		} `json:"messaging"`
+	} `json:"entry"`
+}
+
+func (h *WebhookHandler) Handle(c *fiber.Ctx) error {
+	if c.Method() == "GET" {
+		return h.Verify(c)
+	}
+
+	// Log raw webhook body for debugging
+	log.Printf("Facebook webhook raw body: %s", string(c.Body()))
+
+	var event WebhookEvent
+	if err := json.Unmarshal(c.Body(), &event); err != nil {
+		log.Printf("Facebook webhook: failed to parse body: %v", err)
+		return c.SendStatus(fiber.StatusOK)
+	}
+
+	if event.Object != "page" {
+		log.Printf("Facebook webhook: unexpected object type: %s", event.Object)
+		return c.SendStatus(fiber.StatusOK)
+	}
+
+	for _, entry := range event.Entry {
+		pageID := entry.ID
+
+		page, err := h.repo.GetByPageID(pageID)
+		if err != nil {
+			log.Printf("Facebook webhook: page not found for ID %s: %v", pageID, err)
+			continue
+		}
+
+		for _, messaging := range entry.Messaging {
+			if messaging.Sender.ID == pageID {
+				continue
+			}
+
+			senderID := messaging.Sender.ID
+
+			client := NewClient(page.PageAccessToken, page.PageID)
+			profile, err := client.GetUserProfile(senderID)
+			customerName := senderID
+			customerAvatar := ""
+			if err != nil {
+				log.Printf("Facebook webhook: failed to get user profile for %s: %v", senderID, err)
+			} else {
+				if profile.Name != "" {
+					customerName = profile.Name
+				}
+				if profile.ProfilePic != "" {
+					customerAvatar = profile.ProfilePic
+				}
+				log.Printf("Facebook webhook: got user profile - Name: %s, Avatar: %s", profile.Name, profile.ProfilePic)
+			}
+
+			conv, err := h.repo.GetOrCreateConversationWithAvatar(page.ID, senderID, customerName, customerAvatar, page.TenantID)
+			if err != nil {
+				log.Printf("Facebook webhook: failed to get/create conversation: %v", err)
+				continue
+			}
+
+			if messaging.Message != nil {
+				messageText := messaging.Message.Text
+				var imageURL string
+				var stickerURL string
+
+				if len(messaging.Message.Attachments) > 0 {
+					for _, att := range messaging.Message.Attachments {
+						if att.Type == "image" && att.Payload.URL != "" {
+							imageURL = att.Payload.URL
+							if messageText == "" {
+								messageText = "[Image]"
+							}
+							break
+						} else if att.Type == "sticker" && att.Payload.URL != "" {
+							stickerURL = att.Payload.URL
+							if messageText == "" {
+								messageText = "[Sticker]"
+							}
+							log.Printf("Facebook sticker received: url=%s", stickerURL)
+							break
+						}
+					}
+				}
+
+				if messageText == "" && imageURL == "" && stickerURL == "" {
+					continue
+				}
+
+				// Use Facebook message ID (mid) for deduplication
+				externalID := messaging.Message.Mid
+				msgID := uuid.New().String()
+				now := time.Now()
+
+				// Use ON CONFLICT to handle duplicate messages from Facebook
+				insertQuery := `
+					INSERT INTO messages (id, conversation_id, content, image_url, sticker_url, sender, status, external_id, created_at)
+					VALUES ($1, $2, $3, $4, $5, 'customer', 'received', $6, $7)
+					ON CONFLICT (external_id) WHERE external_id IS NOT NULL DO NOTHING
+				`
+				result, err := h.repo.db.DB.Exec(insertQuery, msgID, conv.ID, messageText, imageURL, stickerURL, externalID, now)
+				if err != nil {
+					log.Printf("Facebook webhook: failed to save message: %v", err)
+					continue
+				}
+
+				// Check if message was actually inserted (skip if duplicate)
+				rowsAffected, _ := result.RowsAffected()
+				if rowsAffected == 0 && externalID != "" {
+					log.Printf("Facebook webhook: duplicate message skipped: %s", externalID)
+					continue
+				}
+
+				h.repo.UpdateConversationLastMessage(conv.ID, messageText)
+
+				h.hub.BroadcastToTenant(page.TenantID, realtime.Message{
+					Type: "new_message",
+					Payload: map[string]interface{}{
+						"conversationId": conv.ID,
+						"message": map[string]interface{}{
+							"id":         msgID,
+							"content":    messageText,
+							"imageUrl":   imageURL,
+							"stickerUrl": stickerURL,
+							"sender":     "customer",
+							"status":     "received",
+							"timestamp":  now,
+						},
+					},
+				})
+
+				h.hub.BroadcastToTenant(page.TenantID, realtime.Message{
+					Type: "conversation_updated",
+					Payload: map[string]interface{}{
+						"conversationId": conv.ID,
+						"lastMessage":    messageText,
+						"lastMessageAt":  now,
+						"customerName":   customerName,
+					},
+				})
+
+				log.Printf("Facebook webhook: received message from %s: %s", customerName, messageText)
+
+				// Bot auto-reply
+				if h.botAutoReply != nil && messageText != "" && messageText != "[Image]" && messageText != "[Sticker]" {
+					go h.botAutoReply(conv.ID, page.TenantID, messageText)
+				}
+			}
+
+			if messaging.Postback != nil {
+				log.Printf("Facebook webhook: received postback from %s: %s", customerName, messaging.Postback.Payload)
+			}
+		}
+	}
+
+	return c.SendStatus(fiber.StatusOK)
+}
+
+func (h *WebhookHandler) Verify(c *fiber.Ctx) error {
+	mode := c.Query("hub.mode")
+	token := c.Query("hub.verify_token")
+	challenge := c.Query("hub.challenge")
+
+	verifyToken := "nooknew"
+
+	if mode == "subscribe" && token == verifyToken {
+		log.Printf("Facebook webhook verified successfully")
+		return c.SendString(challenge)
+	}
+
+	log.Printf("Facebook webhook verification failed: mode=%s, token=%s", mode, token)
+	return c.Status(fiber.StatusForbidden).SendString("Verification failed")
+}

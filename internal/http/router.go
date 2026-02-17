@@ -1,0 +1,728 @@
+package http
+
+import (
+	"context"
+	"log"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/websocket/v2"
+	"github.com/google/uuid"
+	"github.com/gotd/td/tg"
+
+	"github.com/ronnakrit/chat-api/internal/config"
+	"github.com/ronnakrit/chat-api/internal/http/middleware"
+	"github.com/ronnakrit/chat-api/internal/modules/admin"
+	"github.com/ronnakrit/chat-api/internal/modules/adminstats"
+	"github.com/ronnakrit/chat-api/internal/modules/aiknowledge"
+	"github.com/ronnakrit/chat-api/internal/modules/aisettings"
+	"github.com/ronnakrit/chat-api/internal/modules/auth"
+	"github.com/ronnakrit/chat-api/internal/modules/broadcast"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/facebook"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/instagram"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/line"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/telegram"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/tiktokshop"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/waha"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/wasender"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/whatsapp"
+	"github.com/ronnakrit/chat-api/internal/modules/followup"
+	"github.com/ronnakrit/chat-api/internal/modules/greeting"
+	"github.com/ronnakrit/chat-api/internal/modules/inbox"
+	"github.com/ronnakrit/chat-api/internal/modules/knowledge"
+	"github.com/ronnakrit/chat-api/internal/modules/message"
+	pkg "github.com/ronnakrit/chat-api/internal/modules/package"
+	"github.com/ronnakrit/chat-api/internal/modules/performance"
+	"github.com/ronnakrit/chat-api/internal/modules/tag"
+	"github.com/ronnakrit/chat-api/internal/modules/telegramnotify"
+	"github.com/ronnakrit/chat-api/internal/modules/translate"
+	"github.com/ronnakrit/chat-api/internal/modules/upload"
+	"github.com/ronnakrit/chat-api/internal/modules/workshift"
+	"github.com/ronnakrit/chat-api/internal/queue"
+	"github.com/ronnakrit/chat-api/internal/realtime"
+	"github.com/ronnakrit/chat-api/internal/storage"
+)
+
+type RouteServices struct {
+	LineService       *line.Service
+	KnowledgeService  *knowledge.Service
+	InboxService      *inbox.Service
+	AIReplyService    *aisettings.AIReplyService
+	AISettingsService *aisettings.Service
+	FollowUpService   *followup.Service
+	GreetingService   *greeting.Service
+}
+
+func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *realtime.Hub, cfg *config.Config, messageQueue *queue.MessageQueue) *RouteServices {
+	// Initialize R2 storage
+	r2, err := storage.NewR2Storage()
+	if err != nil {
+		log.Printf("Warning: R2 storage not configured: %v", err)
+	}
+
+	// Health check
+	app.Get("/health", func(c *fiber.Ctx) error {
+		return c.JSON(fiber.Map{
+			"status": "ok",
+		})
+	})
+
+	// Queue status endpoint for debugging
+	app.Get("/queue-status", func(c *fiber.Ctx) error {
+		if messageQueue == nil {
+			return c.JSON(fiber.Map{"error": "queue not initialized"})
+		}
+		incomingLen, _ := messageQueue.GetQueueLength(c.Context(), "queue:incoming_messages")
+		outgoingLen, _ := messageQueue.GetQueueLength(c.Context(), "queue:outgoing_messages")
+		return c.JSON(fiber.Map{
+			"incoming_queue_length": incomingLen,
+			"outgoing_queue_length": outgoingLen,
+		})
+	})
+
+	// API routes
+	api := app.Group("/api")
+
+	// Auth routes
+	authRepo := auth.NewRepository(db)
+	authService := auth.NewService(authRepo, cfg.JWTSecret)
+	authHandler := auth.NewHandler(authService)
+
+	authGroup := api.Group("/auth")
+	authGroup.Post("/register", authHandler.Register)
+	authGroup.Post("/login", authHandler.Login)
+	authGroup.Get("/me", middleware.Protected(cfg.JWTSecret), authHandler.Me)
+
+	// User management routes (Owner Dashboard)
+	usersGroup := api.Group("/users", middleware.Protected(cfg.JWTSecret))
+	usersGroup.Get("/", authHandler.ListUsers)
+	usersGroup.Post("/", authHandler.CreateUser)
+	usersGroup.Put("/:id", authHandler.UpdateUser)
+	usersGroup.Delete("/:id", authHandler.DeleteUser)
+
+	// Telegram Notification service (needed for admin OTP)
+	telegramNotifyRepo := telegramnotify.NewRepository(db)
+	telegramNotifyService := telegramnotify.NewService(telegramNotifyRepo)
+
+	// Admin routes
+	adminRepo := admin.NewRepository(db)
+	adminService := admin.NewService(adminRepo, cfg.JWTSecret)
+	adminService.SetTelegramNotifyService(telegramNotifyService)
+	adminHandler := admin.NewHandler(adminService)
+
+	// Admin login (public)
+	authGroup.Post("/admin/login", adminHandler.Login)
+	authGroup.Post("/admin/verify-otp", adminHandler.VerifyOTP)
+
+	// Admin management (protected)
+	adminGroup := api.Group("/admins", middleware.Protected(cfg.JWTSecret))
+	adminGroup.Get("/", adminHandler.List)
+	adminGroup.Post("/", adminHandler.Create)
+	adminGroup.Get("/:id", adminHandler.Get)
+	adminGroup.Put("/:id", adminHandler.Update)
+	adminGroup.Put("/:id/password", adminHandler.UpdatePassword)
+	adminGroup.Delete("/:id", adminHandler.Delete)
+	adminGroup.Get("/:id/channels", adminHandler.GetChannelAssignments)
+	adminGroup.Put("/:id/channels", adminHandler.SetChannelAssignments)
+
+	// Work Shift routes
+	workshiftRepo := workshift.NewRepository(db)
+	workshiftService := workshift.NewService(workshiftRepo)
+	workshiftHandler := workshift.NewHandler(workshiftService)
+
+	workshiftGroup := api.Group("/work-shifts", middleware.Protected(cfg.JWTSecret))
+	workshiftGroup.Get("/", workshiftHandler.List)
+	workshiftGroup.Post("/", workshiftHandler.Create)
+	workshiftGroup.Get("/:id", workshiftHandler.Get)
+	workshiftGroup.Put("/:id", workshiftHandler.Update)
+	workshiftGroup.Delete("/:id", workshiftHandler.Delete)
+
+	// Upload routes (for images)
+	if r2 != nil {
+		uploadHandler := upload.NewHandler(r2)
+		api.Post("/upload", middleware.Protected(cfg.JWTSecret), uploadHandler.Upload)
+	} else {
+		api.Post("/upload", middleware.Protected(cfg.JWTSecret), func(c *fiber.Ctx) error {
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+				"error":   true,
+				"message": "Image upload is not configured. Please add R2 environment variables.",
+			})
+		})
+	}
+
+	// LINE channel routes
+	lineRepo := line.NewRepository(db)
+	lineService := line.NewService(lineRepo)
+	lineAPIBaseURL := "https://api.expert8solution.cloud"
+	lineHandler := line.NewHandler(lineService, lineAPIBaseURL)
+	lineWebhook := line.NewWebhookHandler(lineService, hub, messageQueue, r2)
+
+	lineGroup := api.Group("/channels/line", middleware.Protected(cfg.JWTSecret))
+	lineGroup.Get("/", lineHandler.List)
+	lineGroup.Post("/", lineHandler.Create)
+	lineGroup.Get("/:id", lineHandler.Get)
+	lineGroup.Put("/:id", lineHandler.Update)
+	lineGroup.Delete("/:id", lineHandler.Delete)
+	lineGroup.Get("/:id/webhook", lineHandler.GetWebhookURL)
+
+	// Quick Reply routes
+	lineGroup.Get("/:id/quick-replies", lineHandler.ListQuickReplies)
+	lineGroup.Post("/:id/quick-replies", lineHandler.CreateQuickReply)
+	lineGroup.Put("/:id/quick-replies/:replyId", lineHandler.UpdateQuickReply)
+	lineGroup.Delete("/:id/quick-replies/:replyId", lineHandler.DeleteQuickReply)
+
+	// Admin utility routes
+	lineGroup.Post("/update-avatars", lineHandler.UpdateMissingAvatars)
+
+	// LINE webhook (public)
+	app.Post("/webhook/line/:accountId", lineWebhook.Handle)
+
+	// WhatsApp channel routes
+	whatsappRepo := whatsapp.NewRepository(db)
+	whatsappService := whatsapp.NewService(whatsappRepo)
+	whatsappHandler := whatsapp.NewHandler(whatsappService)
+	whatsappWebhook := whatsapp.NewWebhookHandler(whatsappRepo, hub, r2, cfg.WhatsAppVerifyToken)
+	embeddedSignupHandler := whatsapp.NewEmbeddedSignupHandler(whatsappRepo, cfg.FacebookAppID, cfg.FacebookAppSecret, cfg.FrontendURL)
+
+	whatsappGroup := api.Group("/channels/whatsapp", middleware.Protected(cfg.JWTSecret))
+	whatsappGroup.Get("/", whatsappHandler.List)
+	whatsappGroup.Post("/", whatsappHandler.Create)
+	whatsappGroup.Get("/:id", whatsappHandler.Get)
+	whatsappGroup.Put("/:id", whatsappHandler.Update)
+	whatsappGroup.Delete("/:id", whatsappHandler.Delete)
+	whatsappGroup.Get("/:id/webhook", whatsappHandler.GetWebhookURL)
+
+	// WhatsApp Embedded Signup routes
+	whatsappGroup.Get("/embedded-signup/config", embeddedSignupHandler.GetConfig)
+	whatsappGroup.Post("/embedded-signup/exchange", embeddedSignupHandler.ExchangeCode)
+	whatsappGroup.Post("/embedded-signup/process", embeddedSignupHandler.ProcessEmbeddedData)
+
+	// WhatsApp webhook (public)
+	app.All("/webhook/whatsapp/:accountId", whatsappWebhook.Handle)
+
+	// WaSender channel routes
+	wasenderRepo := wasender.NewRepository(db)
+	wasenderService := wasender.NewService(wasenderRepo)
+	wasenderHandler := wasender.NewHandler(wasenderService)
+	wasenderWebhook := wasender.NewWebhookHandler(wasenderRepo, hub, r2, cfg.WaSenderWebhookSecret)
+
+	wasenderGroup := api.Group("/channels/wasender", middleware.Protected(cfg.JWTSecret))
+	wasenderGroup.Get("/", wasenderHandler.List)
+	wasenderGroup.Post("/", wasenderHandler.Create)
+	wasenderGroup.Get("/:id", wasenderHandler.Get)
+	wasenderGroup.Put("/:id", wasenderHandler.Update)
+	wasenderGroup.Delete("/:id", wasenderHandler.Delete)
+	wasenderGroup.Get("/:id/webhook", wasenderHandler.GetWebhookURL)
+
+	// WaSender webhook (public)
+	app.Post("/webhook/wasender/:accountId", wasenderWebhook.Handle)
+
+	// WAHA (WhatsApp QR Scan) channel routes
+	wahaRepo := waha.NewRepository(db)
+	wahaClient := waha.NewClient(cfg.WAHABaseURL, cfg.WAHAAPIKey)
+	wahaService := waha.NewService(wahaRepo, wahaClient)
+	wahaHandler := waha.NewHandler(wahaService)
+	wahaWebhook := waha.NewWebhookHandler(wahaRepo, hub, wahaClient)
+
+	// Connect WAHA service to WhatsApp service for message sending
+	whatsappService.SetWAHAService(wahaService)
+
+	wahaGroup := api.Group("/channels/waha", middleware.Protected(cfg.JWTSecret))
+	wahaGroup.Get("/", wahaHandler.List)
+	wahaGroup.Post("/", wahaHandler.Create)
+	wahaGroup.Get("/:id", wahaHandler.Get)
+	wahaGroup.Delete("/:id", wahaHandler.Delete)
+	wahaGroup.Get("/:id/qr", wahaHandler.GetQRCode)
+	wahaGroup.Get("/:id/status", wahaHandler.GetStatus)
+
+	// WAHA webhook (public)
+	app.Post("/webhook/waha/:sessionName", wahaWebhook.Handle)
+
+	// TikTok Shop channel routes
+	tiktokshopRepo := tiktokshop.NewRepository(db)
+	tiktokshopService := tiktokshop.NewService(tiktokshopRepo)
+	tiktokshopHandler := tiktokshop.NewHandler(tiktokshopService, cfg.FrontendURL)
+	tiktokshopWebhook := tiktokshop.NewWebhookHandler(tiktokshopRepo, hub, r2)
+
+	tiktokshopGroup := api.Group("/channels/tiktokshop", middleware.Protected(cfg.JWTSecret))
+	tiktokshopGroup.Get("/", tiktokshopHandler.List)
+	tiktokshopGroup.Post("/", tiktokshopHandler.Create)
+	tiktokshopGroup.Get("/:id", tiktokshopHandler.Get)
+	tiktokshopGroup.Put("/:id", tiktokshopHandler.Update)
+	tiktokshopGroup.Delete("/:id", tiktokshopHandler.Delete)
+	tiktokshopGroup.Get("/:id/webhook", tiktokshopHandler.GetWebhookURL)
+	tiktokshopGroup.Get("/:id/auth-url", tiktokshopHandler.GetAuthURL)
+
+	// TikTok Shop OAuth callback (public)
+	api.Get("/channels/tiktokshop/oauth/callback", tiktokshopHandler.OAuthCallback)
+
+	// TikTok Shop webhook (public)
+	app.Post("/webhook/tiktokshop/:accountId", tiktokshopWebhook.Handle)
+
+	// Facebook Messenger channel routes
+	facebookRepo := facebook.NewRepository(db)
+	facebookService := facebook.NewService(facebookRepo)
+	apiBaseURL := "https://api.expert8solution.cloud"
+	facebookHandler := facebook.NewHandler(facebookService, cfg.FrontendURL, cfg.FacebookAppID, cfg.FacebookAppSecret, apiBaseURL)
+	facebookWebhook := facebook.NewWebhookHandler(facebookRepo, hub, r2)
+
+	// Facebook OAuth callback (public) - must be before protected routes
+	api.Get("/channels/facebook/oauth/callback", facebookHandler.OAuthCallback)
+	api.Get("/channels/facebook/pages", facebookHandler.ListAvailablePages)
+
+	facebookGroup := api.Group("/channels/facebook", middleware.Protected(cfg.JWTSecret))
+	facebookGroup.Get("/", facebookHandler.List)
+	facebookGroup.Post("/", facebookHandler.Create)
+	facebookGroup.Get("/oauth/url", facebookHandler.GetOAuthURL)
+	facebookGroup.Post("/connect", facebookHandler.ConnectPage)
+	facebookGroup.Get("/:id", facebookHandler.Get)
+	facebookGroup.Put("/:id", facebookHandler.Update)
+	facebookGroup.Delete("/:id", facebookHandler.Delete)
+	facebookGroup.Get("/:id/webhook", facebookHandler.GetWebhookURL)
+
+	// Facebook webhook (public) - supports both GET (verification) and POST (events)
+	app.All("/webhook/facebook", facebookWebhook.Handle)
+	app.All("/webhook/facebook/:pageId", facebookWebhook.Handle)
+
+	// Instagram channel routes
+	instagramRepo := instagram.NewRepository(db)
+	instagramService := instagram.NewService(instagramRepo)
+	instagramHandler := instagram.NewHandler(instagramService)
+	instagramWebhook := instagram.NewWebhookHandler(instagramRepo, hub, r2)
+
+	instagramGroup := api.Group("/channels/instagram", middleware.Protected(cfg.JWTSecret))
+	instagramGroup.Get("/", instagramHandler.List)
+	instagramGroup.Post("/", instagramHandler.Create)
+	instagramGroup.Get("/oauth/url", instagramHandler.GetOAuthURL)
+	instagramGroup.Post("/oauth/callback", instagramHandler.OAuthCallback)
+	instagramGroup.Get("/:id", instagramHandler.Get)
+	instagramGroup.Put("/:id", instagramHandler.Update)
+	instagramGroup.Delete("/:id", instagramHandler.Delete)
+	instagramGroup.Get("/:id/webhook", instagramHandler.GetWebhookURL)
+
+	// Instagram webhook (public)
+	app.All("/webhook/instagram", instagramWebhook.Handle)
+	app.All("/webhook/instagram/:accountId", instagramWebhook.Handle)
+
+	// Telegram channel routes
+	telegramRepo := telegram.NewRepository(db)
+	telegramService := telegram.NewService(telegramRepo)
+	telegramHandler := telegram.NewHandler(telegramService)
+	telegramWebhook := telegram.NewWebhookHandler(telegramRepo, hub, r2)
+
+	// Set up Telegram message handler and start all accounts
+	telegramWebhook.SetManager(telegramService.GetManager())
+	telegramService.GetManager().SetMessageHandler(func(ctx context.Context, accountID string, msg *tg.Message, user *tg.User) {
+		telegramWebhook.HandleIncomingMessage(ctx, accountID, msg, user)
+	})
+	go func() {
+		if err := telegramService.StartAllAccounts(); err != nil {
+			log.Printf("Failed to start Telegram accounts: %v", err)
+		}
+	}()
+
+	telegramGroup := api.Group("/channels/telegram", middleware.Protected(cfg.JWTSecret))
+	telegramGroup.Get("/", telegramHandler.List)
+	telegramGroup.Post("/send-code", telegramHandler.SendCode)
+	telegramGroup.Post("/verify-code", telegramHandler.VerifyCode)
+	telegramGroup.Get("/:id", telegramHandler.Get)
+	telegramGroup.Put("/:id", telegramHandler.Update)
+	telegramGroup.Delete("/:id", telegramHandler.Delete)
+
+	// Telegram webhook (public) - for MTProto updates
+	app.Post("/webhook/telegram/:userId", telegramWebhook.Handle)
+
+	// Message routes
+	messageRepo := message.NewRepository(db)
+
+	// Inbox routes
+	inboxRepo := inbox.NewRepository(db)
+	inboxService := inbox.NewService(inboxRepo)
+	aiService := inbox.NewAIService(cfg.OpenAIAPIKey, messageRepo)
+	inboxHandler := inbox.NewHandler(inboxService, lineService, adminService, aiService)
+
+	inboxGroup := api.Group("/inbox", middleware.Protected(cfg.JWTSecret))
+	inboxGroup.Get("/", inboxHandler.List)
+	inboxGroup.Get("/:id", inboxHandler.Get)
+	inboxGroup.Put("/:id/status", inboxHandler.UpdateStatus)
+	inboxGroup.Post("/:id/read", inboxHandler.MarkAsRead)
+	inboxGroup.Post("/:id/typing", inboxHandler.SendTypingIndicator)
+	inboxGroup.Post("/:id/summarize", inboxHandler.SummarizeOrder)
+	inboxGroup.Put("/:id/bot", inboxHandler.ToggleBot)
+	inboxGroup.Put("/:id/customer-name", inboxHandler.UpdateCustomName)
+	messageService := message.NewService(messageRepo, lineService, whatsappService, wasenderService, tiktokshopService, facebookService, telegramService, hub)
+	messageHandler := message.NewHandler(messageService)
+
+	inboxGroup.Get("/:id/messages", messageHandler.List)
+	inboxGroup.Post("/:id/messages", messageHandler.Send)
+
+	// Knowledge routes
+	knowledgeRepo := knowledge.NewRepository(db)
+	knowledgeService := knowledge.NewService(knowledgeRepo)
+	knowledgeHandler := knowledge.NewHandler(knowledgeService)
+
+	knowledgeGroup := api.Group("/knowledge", middleware.Protected(cfg.JWTSecret))
+	knowledgeGroup.Get("/", knowledgeHandler.List)
+	knowledgeGroup.Post("/", knowledgeHandler.Create)
+	knowledgeGroup.Put("/:id", knowledgeHandler.Update)
+	knowledgeGroup.Delete("/:id", knowledgeHandler.Delete)
+
+	// AI Knowledge Files routes
+	aiKnowledgeRepo := aiknowledge.NewRepository(db)
+	aiKnowledgeService := aiknowledge.NewService(aiKnowledgeRepo)
+	aiKnowledgeHandler := aiknowledge.NewHandler(aiKnowledgeService, r2)
+
+	aiKnowledgeGroup := api.Group("/ai-knowledge", middleware.Protected(cfg.JWTSecret))
+	aiKnowledgeGroup.Get("/", aiKnowledgeHandler.List)
+	aiKnowledgeGroup.Post("/upload", aiKnowledgeHandler.Upload)
+	aiKnowledgeGroup.Put("/:id/content", aiKnowledgeHandler.UpdateContent)
+	aiKnowledgeGroup.Put("/:id/toggle", aiKnowledgeHandler.ToggleActive)
+	aiKnowledgeGroup.Delete("/:id", aiKnowledgeHandler.Delete)
+
+	// AI Settings routes
+	aiSettingsRepo := aisettings.NewRepository(db)
+	aiSettingsService := aisettings.NewService(aiSettingsRepo)
+	aiReplyService := aisettings.NewAIReplyService(cfg.OpenAIAPIKey, aiSettingsRepo, knowledgeService, aiKnowledgeService)
+	aiSettingsHandler := aisettings.NewHandler(aiSettingsService, aiReplyService)
+
+	aiGroup := api.Group("/ai-settings", middleware.Protected(cfg.JWTSecret))
+	aiGroup.Get("/", aiSettingsHandler.List)
+	aiGroup.Get("/:channelType/:channelId", aiSettingsHandler.GetByChannel)
+	aiGroup.Put("/:channelType/:channelId", aiSettingsHandler.Upsert)
+	aiGroup.Post("/test", aiSettingsHandler.Test)
+
+	// AI toggle per conversation
+	inboxGroup.Put("/:id/ai-bot", aiSettingsHandler.ToggleAI)
+
+	// Generic bot auto-reply function for all platforms (keyword first → AI fallback)
+	botAutoReplyFn := func(conversationID, tenantID, customerMessage string) {
+		botEnabled, _, err := inboxService.GetBotEnabled(conversationID)
+		if err != nil {
+			log.Printf("[Bot] Failed to check bot status: %v", err)
+		}
+
+		aiConvEnabled, _, aiConvErr := aiSettingsService.GetAIAutoReplyEnabled(conversationID)
+		if aiConvErr != nil {
+			log.Printf("[AI Bot] Failed to check AI status: %v", aiConvErr)
+		}
+
+		if !botEnabled && !aiConvEnabled {
+			return
+		}
+
+		conv, err := inboxService.GetByID(tenantID, conversationID)
+		if err != nil {
+			log.Printf("[Bot] Failed to get conversation: %v", err)
+			return
+		}
+
+		var channelType, channelID string
+		switch conv.Platform {
+		case "line":
+			channelType = "line"
+			channelID = conv.LineAccountID
+		case "facebook":
+			channelType = "facebook"
+			channelID = conv.FacebookPageID
+		}
+
+		keywordMatched := false
+
+		// Step 1: Try keyword match (if bot_enabled)
+		if botEnabled {
+			matched, matchErr := knowledgeService.MatchKeywordForChannel(tenantID, customerMessage, channelType, channelID)
+			if matchErr != nil {
+				log.Printf("[Bot] Failed to match keyword: %v", matchErr)
+			}
+			if matched != nil {
+				keywordMatched = true
+				log.Printf("[Bot] Keyword matched: %s for conversation %s", matched.Title, conversationID)
+
+				switch conv.Platform {
+				case "line":
+					if matched.AnswerText != "" {
+						replyMsg, sendErr := lineService.SendReply(conversationID, matched.AnswerText)
+						if sendErr != nil {
+							log.Printf("[Bot] LINE send text failed: %v", sendErr)
+						} else {
+							hub.BroadcastToTenant(tenantID, realtime.Message{
+								Type: "new_message",
+								Payload: map[string]interface{}{
+									"conversationId": conversationID,
+									"message":        replyMsg,
+								},
+							})
+						}
+					}
+					if matched.AnswerImageURL != "" {
+						imgMsg, sendErr := lineService.SendImageReply(conversationID, matched.AnswerImageURL)
+						if sendErr == nil {
+							hub.BroadcastToTenant(tenantID, realtime.Message{
+								Type: "new_message",
+								Payload: map[string]interface{}{
+									"conversationId": conversationID,
+									"message":        imgMsg,
+								},
+							})
+						}
+					}
+				case "facebook":
+					if matched.AnswerText != "" {
+						if sendErr := facebookService.SendMessage(conversationID, matched.AnswerText); sendErr != nil {
+							log.Printf("[Bot] Facebook send text failed: %v", sendErr)
+						} else {
+							botMsgID := uuid.New().String()
+							now := time.Now()
+							_, dbErr := db.DB.Exec(
+								`INSERT INTO messages (id, conversation_id, content, sender, status, created_at) VALUES ($1, $2, $3, 'agent', 'sent', $4)`,
+								botMsgID, conversationID, matched.AnswerText, now,
+							)
+							if dbErr == nil {
+								hub.BroadcastToTenant(tenantID, realtime.Message{
+									Type: "new_message",
+									Payload: map[string]interface{}{
+										"conversationId": conversationID,
+										"message": map[string]interface{}{
+											"id":        botMsgID,
+											"content":   matched.AnswerText,
+											"sender":    "agent",
+											"status":    "sent",
+											"timestamp": now,
+										},
+									},
+								})
+							}
+						}
+					}
+					if matched.AnswerImageURL != "" {
+						if sendErr := facebookService.SendImageMessage(conversationID, matched.AnswerImageURL, ""); sendErr != nil {
+							log.Printf("[Bot] Facebook send image failed: %v", sendErr)
+						} else {
+							imgMsgID := uuid.New().String()
+							imgNow := time.Now()
+							_, imgDbErr := db.DB.Exec(
+								`INSERT INTO messages (id, conversation_id, content, image_url, sender, status, created_at) VALUES ($1, $2, $3, $4, 'agent', 'sent', $5)`,
+								imgMsgID, conversationID, "[Image]", matched.AnswerImageURL, imgNow,
+							)
+							if imgDbErr == nil {
+								hub.BroadcastToTenant(tenantID, realtime.Message{
+									Type: "new_message",
+									Payload: map[string]interface{}{
+										"conversationId": conversationID,
+										"message": map[string]interface{}{
+											"id":        imgMsgID,
+											"content":   "[Image]",
+											"imageUrl":  matched.AnswerImageURL,
+											"sender":    "agent",
+											"status":    "sent",
+											"timestamp": imgNow,
+										},
+									},
+								})
+							}
+						}
+					}
+				}
+			}
+		}
+
+		// Step 2: If keyword didn't match, try AI auto-reply fallback
+		if !keywordMatched && aiConvEnabled && aiReplyService != nil {
+			log.Printf("[AI Bot] No keyword match, trying AI for conversation %s (channel: %s/%s)", conversationID, channelType, channelID)
+			reply, aiErr := aiReplyService.GenerateReply(context.Background(), tenantID, channelType, channelID, customerMessage)
+			if aiErr != nil {
+				log.Printf("[AI Bot] Failed to generate reply: %v", aiErr)
+				return
+			}
+			if reply == "" {
+				return
+			}
+			log.Printf("[AI Bot] Sending AI reply for conversation %s", conversationID)
+
+			switch conv.Platform {
+			case "line":
+				replyMsg, sendErr := lineService.SendReply(conversationID, reply)
+				if sendErr == nil {
+					hub.BroadcastToTenant(tenantID, realtime.Message{
+						Type: "new_message",
+						Payload: map[string]interface{}{
+							"conversationId": conversationID,
+							"message":        replyMsg,
+						},
+					})
+				}
+			case "facebook":
+				if sendErr := facebookService.SendMessage(conversationID, reply); sendErr == nil {
+					botMsgID := uuid.New().String()
+					now := time.Now()
+					_, dbErr := db.DB.Exec(
+						`INSERT INTO messages (id, conversation_id, content, sender, status, created_at) VALUES ($1, $2, $3, 'agent', 'sent', $4)`,
+						botMsgID, conversationID, reply, now,
+					)
+					if dbErr == nil {
+						hub.BroadcastToTenant(tenantID, realtime.Message{
+							Type: "new_message",
+							Payload: map[string]interface{}{
+								"conversationId": conversationID,
+								"message": map[string]interface{}{
+									"id":        botMsgID,
+									"content":   reply,
+									"sender":    "agent",
+									"status":    "sent",
+									"timestamp": now,
+								},
+							},
+						})
+					}
+				}
+			}
+		}
+	}
+
+	lineWebhook.SetBotAutoReply(botAutoReplyFn)
+	facebookWebhook.SetBotAutoReply(botAutoReplyFn)
+
+	// Tag routes
+	tagRepo := tag.NewRepository(db)
+	tagService := tag.NewService(tagRepo)
+	tagHandler := tag.NewHandler(tagService)
+
+	tagGroup := api.Group("/tags", middleware.Protected(cfg.JWTSecret))
+	tagGroup.Get("/", tagHandler.List)
+	tagGroup.Post("/", tagHandler.Create)
+	tagGroup.Put("/:id", tagHandler.Update)
+	tagGroup.Delete("/:id", tagHandler.Delete)
+
+	// Conversation tag routes
+	inboxGroup.Get("/:id/customer-info", inboxHandler.GetCustomerInfo)
+	inboxGroup.Put("/:id/customer-info", inboxHandler.SaveCustomerInfo)
+
+	inboxGroup.Get("/:id/tags", tagHandler.GetConversationTags)
+	inboxGroup.Post("/:id/tags/:tagId", tagHandler.AddTagToConversation)
+	inboxGroup.Delete("/:id/tags/:tagId", tagHandler.RemoveTagFromConversation)
+
+	// Broadcast routes
+	broadcastRepo := broadcast.NewRepository(db)
+	broadcastService := broadcast.NewService(broadcastRepo, tagService, lineService, messageRepo, hub)
+	broadcastHandler := broadcast.NewHandler(broadcastService)
+
+	broadcastGroup := api.Group("/broadcast", middleware.Protected(cfg.JWTSecret))
+	broadcastGroup.Post("/", broadcastHandler.Broadcast)
+	broadcastGroup.Get("/history", broadcastHandler.ListHistory)
+	broadcastGroup.Get("/quotas", broadcastHandler.GetQuotas)
+
+	// Package routes
+	pkgRepo := pkg.NewRepository(db)
+	pkgService := pkg.NewService(pkgRepo)
+	pkgHandler := pkg.NewHandler(pkgService)
+
+	pkgGroup := api.Group("/packages", middleware.Protected(cfg.JWTSecret))
+	pkgGroup.Get("/", pkgHandler.List)
+	pkgGroup.Post("/", pkgHandler.Create)
+	pkgGroup.Get("/:id", pkgHandler.Get)
+	pkgGroup.Put("/:id", pkgHandler.Update)
+	pkgGroup.Delete("/:id", pkgHandler.Delete)
+
+	// Performance routes (for manager role)
+	perfRepo := performance.NewRepository(db)
+	perfService := performance.NewService(perfRepo)
+	perfHandler := performance.NewHandler(perfService)
+
+	perfGroup := api.Group("/performance", middleware.Protected(cfg.JWTSecret))
+	perfGroup.Get("/admins", perfHandler.GetAdminPerformance)
+	perfGroup.Get("/slow-responses", perfHandler.GetSlowResponses)
+	perfGroup.Get("/pending-responses", perfHandler.GetPendingResponses)
+	perfGroup.Post("/warnings", perfHandler.CreateWarning)
+	perfGroup.Get("/history", perfHandler.GetSlowResponseHistory)
+	perfGroup.Post("/history", perfHandler.LogSlowResponse)
+
+	// Translate routes
+	translateHandler := translate.NewHandler()
+	api.Post("/translate", middleware.Protected(cfg.JWTSecret), translateHandler.Translate)
+
+	// Telegram Notification routes (for owner)
+	telegramNotifyHandler := telegramnotify.NewHandler(telegramNotifyService)
+
+	telegramNotifyGroup := api.Group("/telegram-notify", middleware.Protected(cfg.JWTSecret))
+	telegramNotifyGroup.Get("/settings", telegramNotifyHandler.GetSettings)
+	telegramNotifyGroup.Post("/settings", telegramNotifyHandler.SaveSettings)
+	telegramNotifyGroup.Delete("/settings", telegramNotifyHandler.DeleteSettings)
+	telegramNotifyGroup.Post("/test", telegramNotifyHandler.TestConnection)
+
+	// Admin Stats routes (for owner)
+	adminStatsRepo := adminstats.NewRepository(db)
+	adminStatsService := adminstats.NewService(adminStatsRepo)
+	adminStatsHandler := adminstats.NewHandler(adminStatsService)
+
+	adminStatsGroup := api.Group("/admin-stats", middleware.Protected(cfg.JWTSecret))
+	adminStatsGroup.Get("/", adminStatsHandler.GetAdminStats)
+	adminStatsGroup.Get("/daily", adminStatsHandler.GetAdminDailyStats)
+	adminStatsGroup.Get("/hourly", adminStatsHandler.GetAdminHourlyStats)
+
+	// Follow-up Flow routes
+	followUpRepo := followup.NewRepository(db)
+	followUpService := followup.NewService(followUpRepo, lineService, messageRepo, hub)
+	followUpHandler := followup.NewHandler(followUpService)
+
+	followUpGroup := api.Group("/follow-up-flows", middleware.Protected(cfg.JWTSecret))
+	followUpGroup.Get("/", followUpHandler.ListFlows)
+	followUpGroup.Post("/", followUpHandler.CreateFlow)
+	followUpGroup.Put("/:id", followUpHandler.UpdateFlow)
+	followUpGroup.Delete("/:id", followUpHandler.DeleteFlow)
+
+	// Payment status per conversation
+	inboxGroup.Get("/:id/payment-status", followUpHandler.GetPaymentStatus)
+	inboxGroup.Put("/:id/payment-status", followUpHandler.SetPaymentStatus)
+
+	// Greeting message routes
+	greetingRepo := greeting.NewRepository(db)
+	greetingNodeRepo := greeting.NewNodeRepository(db)
+	greetingService := greeting.NewService(greetingRepo, greetingNodeRepo, lineService, messageRepo, hub)
+	greetingService.SetTelegramNotifyService(telegramNotifyService)
+	greetingService.SetAIKnowledgeService(aiKnowledgeService, cfg.OpenAIAPIKey)
+	greetingHandler := greeting.NewHandler(greetingService)
+
+	greetingGroup := api.Group("/greeting-messages", middleware.Protected(cfg.JWTSecret))
+	greetingGroup.Get("/", greetingHandler.List)
+	greetingGroup.Post("/", greetingHandler.Create)
+	greetingGroup.Put("/:id", greetingHandler.Update)
+	greetingGroup.Delete("/:id", greetingHandler.Delete)
+	greetingGroup.Post("/:id/clone", greetingHandler.Clone)
+
+	// Flow node routes
+	greetingGroup.Get("/:id/nodes", greetingHandler.ListNodes)
+	greetingGroup.Post("/:id/nodes", greetingHandler.CreateNode)
+	greetingGroup.Put("/:id/nodes/:nodeId", greetingHandler.UpdateNode)
+	greetingGroup.Delete("/:id/nodes/:nodeId", greetingHandler.DeleteNode)
+
+	// Background worker for follow-up push messages
+	go func() {
+		ticker := time.NewTicker(1 * time.Minute)
+		defer ticker.Stop()
+		for range ticker.C {
+			followUpService.ProcessPendingPushes()
+		}
+	}()
+
+	// WebSocket
+	app.Use("/ws", func(c *fiber.Ctx) error {
+		if websocket.IsWebSocketUpgrade(c) {
+			return c.Next()
+		}
+		return fiber.ErrUpgradeRequired
+	})
+
+	app.Get("/ws", websocket.New(func(c *websocket.Conn) {
+		realtime.HandleWebSocket(c, hub, cfg.JWTSecret)
+	}))
+
+	return &RouteServices{
+		LineService:       lineService,
+		KnowledgeService:  knowledgeService,
+		InboxService:      inboxService,
+		AIReplyService:    aiReplyService,
+		AISettingsService: aiSettingsService,
+		FollowUpService:   followUpService,
+		GreetingService:   greetingService,
+	}
+}

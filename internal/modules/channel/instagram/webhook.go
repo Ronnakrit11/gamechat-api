@@ -1,0 +1,186 @@
+package instagram
+
+import (
+	"encoding/json"
+	"log"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/ronnakrit/chat-api/internal/realtime"
+	"github.com/ronnakrit/chat-api/internal/storage"
+)
+
+type WebhookHandler struct {
+	repo *Repository
+	hub  *realtime.Hub
+	r2   *storage.R2Storage
+}
+
+func NewWebhookHandler(repo *Repository, hub *realtime.Hub, r2 *storage.R2Storage) *WebhookHandler {
+	return &WebhookHandler{
+		repo: repo,
+		hub:  hub,
+		r2:   r2,
+	}
+}
+
+type WebhookEvent struct {
+	Object string `json:"object"`
+	Entry  []struct {
+		ID        string `json:"id"`
+		Time      int64  `json:"time"`
+		Messaging []struct {
+			Sender struct {
+				ID string `json:"id"`
+			} `json:"sender"`
+			Recipient struct {
+				ID string `json:"id"`
+			} `json:"recipient"`
+			Timestamp int64 `json:"timestamp"`
+			Message   *struct {
+				Mid  string `json:"mid"`
+				Text string `json:"text"`
+			} `json:"message,omitempty"`
+		} `json:"messaging"`
+	} `json:"entry"`
+}
+
+func (h *WebhookHandler) Handle(c *fiber.Ctx) error {
+	// Handle verification
+	if c.Method() == "GET" {
+		return h.Verify(c)
+	}
+
+	// Handle webhook event
+	var event WebhookEvent
+	if err := json.Unmarshal(c.Body(), &event); err != nil {
+		log.Printf("Instagram webhook: failed to parse event: %v", err)
+		return c.SendStatus(fiber.StatusBadRequest)
+	}
+
+	log.Printf("Instagram webhook: received event for object: %s", event.Object)
+
+	if event.Object != "instagram" {
+		return c.SendStatus(fiber.StatusOK)
+	}
+
+	for _, entry := range event.Entry {
+		for _, messaging := range entry.Messaging {
+			if messaging.Message != nil {
+				h.handleMessage(entry.ID, messaging)
+			}
+		}
+	}
+
+	return c.SendStatus(fiber.StatusOK)
+}
+
+func (h *WebhookHandler) handleMessage(instagramAccountID string, messaging struct {
+	Sender struct {
+		ID string `json:"id"`
+	} `json:"sender"`
+	Recipient struct {
+		ID string `json:"id"`
+	} `json:"recipient"`
+	Timestamp int64 `json:"timestamp"`
+	Message   *struct {
+		Mid  string `json:"mid"`
+		Text string `json:"text"`
+	} `json:"message,omitempty"`
+}) {
+	senderID := messaging.Sender.ID
+	recipientID := messaging.Recipient.ID
+
+	// Skip if sender is the Instagram account (outgoing message)
+	if senderID == instagramAccountID {
+		return
+	}
+
+	// Get Instagram account
+	account, err := h.repo.GetByInstagramAccountID(recipientID)
+	if err != nil {
+		log.Printf("Instagram webhook: account not found for %s: %v", recipientID, err)
+		return
+	}
+
+	// Get user profile
+	client := NewClient(account.AccessToken, account.InstagramAccountID)
+	profile, err := client.GetUserProfile(senderID)
+	customerName := senderID
+	if err == nil && profile.Username != "" {
+		customerName = profile.Username
+		if profile.Name != "" {
+			customerName = profile.Name
+		}
+	}
+
+	// Get or create conversation
+	conv, err := h.repo.GetOrCreateConversation(account.ID, senderID, customerName, account.TenantID)
+	if err != nil {
+		log.Printf("Instagram webhook: failed to get/create conversation: %v", err)
+		return
+	}
+
+	// Save message
+	msg := &Message{
+		ConversationID: conv.ID,
+		Sender:         "customer",
+		Content:        messaging.Message.Text,
+		Timestamp:      time.Unix(messaging.Timestamp/1000, 0),
+		Status:         "delivered",
+	}
+
+	if err := h.repo.SaveMessage(msg); err != nil {
+		log.Printf("Instagram webhook: failed to save message: %v", err)
+		return
+	}
+
+	// Update last message
+	if err := h.repo.UpdateLastMessage(conv.ID, messaging.Message.Text); err != nil {
+		log.Printf("Instagram webhook: failed to update last message: %v", err)
+	}
+
+	// Broadcast via WebSocket
+	if h.hub != nil {
+		h.hub.BroadcastToTenant(account.TenantID, realtime.Message{
+			Type: "new_message",
+			Payload: map[string]interface{}{
+				"conversationId": conv.ID,
+				"message": map[string]interface{}{
+					"id":        msg.ID,
+					"sender":    msg.Sender,
+					"content":   msg.Content,
+					"timestamp": msg.Timestamp,
+					"status":    msg.Status,
+				},
+				"conversation": map[string]interface{}{
+					"id":                 conv.ID,
+					"customerId":         conv.CustomerID,
+					"customerName":       customerName,
+					"instagramAccountId": account.ID,
+					"platform":           "instagram",
+					"lastMessage":        messaging.Message.Text,
+					"lastMessageAt":      msg.Timestamp,
+				},
+			},
+		})
+	}
+
+	log.Printf("Instagram webhook: processed message from %s in conversation %s", senderID, conv.ID)
+}
+
+func (h *WebhookHandler) Verify(c *fiber.Ctx) error {
+	mode := c.Query("hub.mode")
+	token := c.Query("hub.verify_token")
+	challenge := c.Query("hub.challenge")
+
+	verifyToken := "nooknew"
+
+	if mode == "subscribe" && token == verifyToken {
+		log.Printf("Instagram webhook verified successfully")
+		return c.SendString(challenge)
+	}
+
+	log.Printf("Instagram webhook verification failed: mode=%s, token=%s", mode, token)
+	return c.Status(fiber.StatusForbidden).SendString("Verification failed")
+}

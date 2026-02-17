@@ -1,0 +1,819 @@
+package greeting
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/ronnakrit/chat-api/internal/modules/aiknowledge"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/line"
+	"github.com/ronnakrit/chat-api/internal/modules/message"
+	"github.com/ronnakrit/chat-api/internal/modules/telegramnotify"
+	"github.com/ronnakrit/chat-api/internal/realtime"
+	"github.com/sashabaranov/go-openai"
+)
+
+type Service struct {
+	repo               *Repository
+	nodeRepo           *NodeRepository
+	lineService        *line.Service
+	messageRepo        *message.Repository
+	hub                *realtime.Hub
+	telegramNotify     *telegramnotify.Service
+	aiKnowledgeService *aiknowledge.Service
+	openaiApiKey       string
+}
+
+func NewService(repo *Repository, nodeRepo *NodeRepository, lineService *line.Service, messageRepo *message.Repository, hub *realtime.Hub) *Service {
+	return &Service{
+		repo:        repo,
+		nodeRepo:    nodeRepo,
+		lineService: lineService,
+		messageRepo: messageRepo,
+		hub:         hub,
+	}
+}
+
+func (s *Service) SetTelegramNotifyService(tn *telegramnotify.Service) {
+	s.telegramNotify = tn
+}
+
+func (s *Service) SetAIKnowledgeService(aiKnowledge *aiknowledge.Service, openaiApiKey string) {
+	s.aiKnowledgeService = aiKnowledge
+	s.openaiApiKey = openaiApiKey
+}
+
+func (s *Service) Create(g *GreetingMessage) (*GreetingMessage, error) {
+	g.ID = uuid.New().String()
+	if err := s.repo.Create(g); err != nil {
+		return nil, err
+	}
+	return s.repo.Get(g.TenantID, g.ID)
+}
+
+func (s *Service) List(tenantID string) ([]*GreetingMessage, error) {
+	return s.repo.List(tenantID)
+}
+
+func (s *Service) Get(tenantID, id string) (*GreetingMessage, error) {
+	return s.repo.Get(tenantID, id)
+}
+
+func (s *Service) Update(g *GreetingMessage) (*GreetingMessage, error) {
+	if err := s.repo.Update(g); err != nil {
+		return nil, err
+	}
+	return s.repo.Get(g.TenantID, g.ID)
+}
+
+func (s *Service) Delete(tenantID, id string) error {
+	return s.repo.Delete(tenantID, id)
+}
+
+// Clone duplicates a greeting message and all its flow nodes to a new (or same) LINE account.
+func (s *Service) Clone(tenantID, sourceID, targetLineAccountID string) (*GreetingMessage, error) {
+	// Get source greeting
+	src, err := s.repo.Get(tenantID, sourceID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Create new greeting
+	newG := &GreetingMessage{
+		TenantID:      tenantID,
+		LineAccountID: targetLineAccountID,
+		MessageText:   src.MessageText,
+		ImageURL:      src.ImageURL,
+		QuickReplies:  src.QuickReplies,
+		IsActive:      false, // cloned as inactive
+	}
+	if targetLineAccountID == "" {
+		newG.LineAccountID = src.LineAccountID
+	}
+	newG.ID = uuid.New().String()
+	if err := s.repo.Create(newG); err != nil {
+		return nil, err
+	}
+
+	// Clone flow nodes
+	srcNodes, err := s.nodeRepo.ListNodes(sourceID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Map old node IDs to new node IDs
+	idMap := make(map[string]string)
+	for _, n := range srcNodes {
+		idMap[n.ID] = uuid.New().String()
+	}
+
+	// Create nodes in order (parents first — sorted by depth via sort_order)
+	for _, n := range srcNodes {
+		var newParent *string
+		if n.ParentNodeID != nil {
+			mapped := idMap[*n.ParentNodeID]
+			newParent = &mapped
+		}
+		newNode := &FlowNode{
+			ID:           idMap[n.ID],
+			GreetingID:   newG.ID,
+			ParentNodeID: newParent,
+			TriggerText:  n.TriggerText,
+			NodeType:     n.NodeType,
+			MessageText:  n.MessageText,
+			ImageURL:     n.ImageURL,
+			QuickReplies: n.QuickReplies,
+			ImagemapData: n.ImagemapData,
+			SortOrder:    n.SortOrder,
+		}
+		if err := s.nodeRepo.CreateNode(newNode); err != nil {
+			log.Printf("[Greeting] Failed to clone node %s: %v", n.ID, err)
+		}
+	}
+
+	return s.repo.Get(tenantID, newG.ID)
+}
+
+// SendGreeting sends the greeting message to a new customer via LINE push message.
+// Called when a new conversation is created (first message from customer).
+// Supports {{name}} placeholder in message text — replaced with customer's LINE display name.
+// Also saves the message to DB and broadcasts via WebSocket so it appears in the UI.
+// Respects cooldown_minutes: if > 0, only sends if last message in conversation is older than cooldown.
+func (s *Service) SendGreeting(lineAccountID, customerID, conversationID string) error {
+	g, err := s.repo.GetActiveForLineAccount(lineAccountID)
+	if err != nil {
+		// No active greeting — not an error, just skip
+		return nil
+	}
+
+	// Check cooldown logic:
+	// cooldown_minutes = 0 → only send for brand new conversations (no previous messages except the current one)
+	// cooldown_minutes > 0 → send if last message (before current) is older than cooldown; reset session if expired
+	var lastMsgTime *time.Time
+	err2 := s.messageRepo.DB().DB.QueryRow(
+		`SELECT MAX(created_at) FROM messages WHERE conversation_id = $1 AND created_at < NOW() - INTERVAL '2 seconds'`,
+		conversationID,
+	).Scan(&lastMsgTime)
+
+	existingSession, _ := s.nodeRepo.GetSession(conversationID)
+
+	if g.CooldownMinutes == 0 {
+		// Only new conversations: if there are previous messages, skip
+		if err2 == nil && lastMsgTime != nil {
+			log.Printf("[Greeting] Skipping greeting for conversation %s: has previous messages (cooldown=0, new only)", conversationID)
+			return nil
+		}
+	} else {
+		// Cooldown mode
+		if err2 == nil && lastMsgTime != nil {
+			elapsed := time.Since(*lastMsgTime)
+			cooldown := time.Duration(g.CooldownMinutes) * time.Minute
+			if elapsed < cooldown {
+				// Within cooldown — skip greeting (flow session may still be active)
+				log.Printf("[Greeting] Cooldown active for conversation %s: last msg %v ago, cooldown %v", conversationID, elapsed, cooldown)
+				return nil
+			}
+			// Cooldown expired — delete old session so we can start fresh
+			if existingSession != nil {
+				log.Printf("[Greeting] Cooldown expired for conversation %s: deleting old flow session", conversationID)
+				s.nodeRepo.DeleteSession(conversationID)
+				existingSession = nil
+			}
+		}
+	}
+
+	// If there's still an active flow session (not expired), don't resend greeting
+	if existingSession != nil {
+		log.Printf("[Greeting] Skipping greeting for conversation %s: active flow session exists", conversationID)
+		return nil
+	}
+
+	account, err := s.lineService.GetByIDWithSecret(lineAccountID)
+	if err != nil {
+		log.Printf("[Greeting] Failed to get LINE account %s: %v", lineAccountID, err)
+		return err
+	}
+
+	client := line.NewClient(account.AccessToken)
+
+	// Fetch customer LINE profile for name placeholder
+	customerName := "คุณพี่"
+	profile, profileErr := client.GetProfile(customerID)
+	if profileErr == nil && profile.DisplayName != "" {
+		customerName = profile.DisplayName
+	}
+
+	if g.MessageText != "" {
+		// Replace {{name}} placeholder with actual customer name
+		msgText := strings.ReplaceAll(g.MessageText, "{{name}}", customerName)
+
+		// Send with or without quick replies
+		if len(g.QuickReplies) > 0 {
+			if err := client.PushMessageWithQuickReply(customerID, msgText, []string(g.QuickReplies)); err != nil {
+				log.Printf("[Greeting] Failed to push text with quick replies to %s: %v", customerID, err)
+				return err
+			}
+		} else {
+			if err := client.PushMessage(customerID, msgText); err != nil {
+				log.Printf("[Greeting] Failed to push text to %s: %v", customerID, err)
+				return err
+			}
+		}
+
+		// Save message to DB
+		now := time.Now()
+		msg := &message.Message{
+			ID:             uuid.New().String(),
+			ConversationID: conversationID,
+			Content:        msgText,
+			Sender:         "agent",
+			Status:         "sent",
+			Timestamp:      now,
+		}
+		if err := s.messageRepo.Create(msg); err != nil {
+			log.Printf("[Greeting] Failed to save message to DB: %v", err)
+		}
+
+		// Broadcast via WebSocket
+		s.hub.BroadcastToTenant(account.TenantID, realtime.Message{
+			Type: "new_message",
+			Payload: map[string]interface{}{
+				"conversationId": conversationID,
+				"message":        msg,
+			},
+		})
+	}
+
+	if g.ImageURL != "" && g.ImageURL != "-" {
+		if err := client.PushImageMessage(customerID, g.ImageURL); err != nil {
+			log.Printf("[Greeting] Failed to push image to %s: %v", customerID, err)
+		} else {
+			// Save image message to DB
+			now := time.Now()
+			imgMsg := &message.Message{
+				ID:             uuid.New().String(),
+				ConversationID: conversationID,
+				Content:        "[Image]",
+				ImageURL:       g.ImageURL,
+				Sender:         "agent",
+				Status:         "sent",
+				Timestamp:      now,
+			}
+			if err := s.messageRepo.Create(imgMsg); err != nil {
+				log.Printf("[Greeting] Failed to save image message to DB: %v", err)
+			}
+
+			s.hub.BroadcastToTenant(account.TenantID, realtime.Message{
+				Type: "new_message",
+				Payload: map[string]interface{}{
+					"conversationId": conversationID,
+					"message":        imgMsg,
+				},
+			})
+		}
+	}
+
+	// Create flow session so we can track which node the customer is at
+	session := &FlowSession{
+		ID:             uuid.New().String(),
+		ConversationID: conversationID,
+		CurrentNodeID:  nil, // root level
+		GreetingID:     g.ID,
+	}
+	if err := s.nodeRepo.UpsertSession(session); err != nil {
+		log.Printf("[Greeting] Failed to create flow session: %v", err)
+	}
+
+	log.Printf("[Greeting] Sent greeting to customer %s (%s) on LINE account %s", customerID, customerName, lineAccountID)
+	return nil
+}
+
+// --- Flow Node CRUD ---
+
+func (s *Service) CreateNode(n *FlowNode) (*FlowNode, error) {
+	n.ID = uuid.New().String()
+	if err := s.nodeRepo.CreateNode(n); err != nil {
+		return nil, err
+	}
+	return s.nodeRepo.GetNode(n.ID)
+}
+
+func (s *Service) ListNodes(greetingID string) ([]*FlowNode, error) {
+	return s.nodeRepo.ListNodes(greetingID)
+}
+
+func (s *Service) UpdateNode(n *FlowNode) (*FlowNode, error) {
+	if err := s.nodeRepo.UpdateNode(n); err != nil {
+		return nil, err
+	}
+	return s.nodeRepo.GetNode(n.ID)
+}
+
+func (s *Service) DeleteNode(id string) error {
+	return s.nodeRepo.DeleteNode(id)
+}
+
+// HandleFlowReply checks if an incoming message matches a flow node trigger.
+// Returns true if handled (sent next node), false if not in a flow or no match.
+func (s *Service) HandleFlowReply(lineAccountID, customerID, conversationID, messageText string) bool {
+	session, err := s.nodeRepo.GetSession(conversationID)
+	if err != nil {
+		log.Printf("[GreetingFlow] No session for conversation %s: %v", conversationID, err)
+		return false // no active session
+	}
+
+	log.Printf("[GreetingFlow] Session found for conversation %s: greetingID=%s, currentNodeID=%v", conversationID, session.GreetingID, session.CurrentNodeID)
+
+	// Get candidate child nodes
+	var children []*FlowNode
+	if session.CurrentNodeID == nil {
+		// At root level — match against root children
+		children, err = s.nodeRepo.GetRootChildren(session.GreetingID)
+	} else {
+		children, err = s.nodeRepo.GetChildNodes(*session.CurrentNodeID)
+	}
+	if err != nil || len(children) == 0 {
+		// No children — check useAiReply, captureResponse, then goToNodeId
+		if session.CurrentNodeID != nil {
+			currentNode, nodeErr := s.nodeRepo.GetNode(*session.CurrentNodeID)
+			if nodeErr == nil {
+				// Check useAiReply — use AI knowledge to reply
+				if currentNode.UseAiReply {
+					log.Printf("[GreetingFlow] No children, UseAiReply enabled on node %s — generating AI reply for '%s'", currentNode.ID, messageText)
+					go s.handleAiReply(lineAccountID, customerID, conversationID, messageText, currentNode, session)
+					return true
+				}
+				// Check captureResponse — capture free-text input and notify Telegram
+				if currentNode.CaptureResponse {
+					log.Printf("[GreetingFlow] No children, CaptureResponse enabled on node %s — capturing '%s'", currentNode.ID, messageText)
+					// Delete session BEFORE goroutine so next message starts fresh flow
+					s.nodeRepo.DeleteSession(conversationID)
+					go s.handleCapturedResponse(lineAccountID, customerID, conversationID, currentNode, messageText)
+					return true
+				}
+				// Check goToNodeId to jump back
+				if currentNode.GoToNodeID != nil && *currentNode.GoToNodeID != "" {
+					jumpNode, jumpErr := s.nodeRepo.GetNode(*currentNode.GoToNodeID)
+					if jumpErr == nil {
+						log.Printf("[GreetingFlow] No children but current node has goToNodeId — jumping to %s", jumpNode.ID)
+						go func() {
+							if err := s.sendNodeMessage(lineAccountID, customerID, conversationID, jumpNode); err != nil {
+								log.Printf("[GreetingFlow] Failed to send jump node %s: %v", jumpNode.ID, err)
+							}
+							session.CurrentNodeID = &jumpNode.ID
+							if err := s.nodeRepo.UpsertSession(session); err != nil {
+								log.Printf("[GreetingFlow] Failed to update session: %v", err)
+							}
+						}()
+						return true
+					}
+				}
+			}
+		}
+		log.Printf("[GreetingFlow] No children found (err=%v, count=%d) — deleting stale session", err, len(children))
+		s.nodeRepo.DeleteSession(conversationID)
+		return false
+	}
+
+	log.Printf("[GreetingFlow] Found %d children, looking for trigger '%s'", len(children), messageText)
+	for _, child := range children {
+		log.Printf("[GreetingFlow]   child id=%s trigger='%s'", child.ID, child.TriggerText)
+	}
+
+	// Find matching child by trigger_text
+	var matched *FlowNode
+	for _, child := range children {
+		if strings.EqualFold(strings.TrimSpace(child.TriggerText), strings.TrimSpace(messageText)) {
+			matched = child
+			break
+		}
+	}
+	if matched == nil {
+		log.Printf("[GreetingFlow] No trigger match for '%s'", messageText)
+		if session.CurrentNodeID != nil {
+			currentNode, nodeErr := s.nodeRepo.GetNode(*session.CurrentNodeID)
+			if nodeErr == nil {
+				// Check useAiReply — use AI knowledge to reply
+				if currentNode.UseAiReply {
+					log.Printf("[GreetingFlow] UseAiReply enabled on node %s — generating AI reply for '%s'", currentNode.ID, messageText)
+					go s.handleAiReply(lineAccountID, customerID, conversationID, messageText, currentNode, session)
+					return true
+				}
+				// Check captureResponse — capture free-text input
+				if currentNode.CaptureResponse {
+					log.Printf("[GreetingFlow] CaptureResponse enabled on node %s — capturing '%s'", currentNode.ID, messageText)
+					s.nodeRepo.DeleteSession(conversationID)
+					go s.handleCapturedResponse(lineAccountID, customerID, conversationID, currentNode, messageText)
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	log.Printf("[GreetingFlow] Matched node %s (type=%s) for trigger '%s'", matched.ID, matched.NodeType, messageText)
+
+	// If matched node has useAiReply — show its own message and stay on this node
+	// (don't jump to goToNodeId yet; the jump happens after AI replies in handleAiReply)
+	if matched.UseAiReply {
+		log.Printf("[GreetingFlow] Node %s has useAiReply — showing node message and staying here", matched.ID)
+		go func() {
+			if err := s.sendNodeMessage(lineAccountID, customerID, conversationID, matched); err != nil {
+				log.Printf("[GreetingFlow] Failed to send node %s: %v", matched.ID, err)
+			}
+			session.CurrentNodeID = &matched.ID
+			if err := s.nodeRepo.UpsertSession(session); err != nil {
+				log.Printf("[GreetingFlow] Failed to update session: %v", err)
+			}
+		}()
+		return true
+	}
+
+	// Check if this node has a GoToNodeID — if so, jump to that node instead
+	targetNode := matched
+	if matched.GoToNodeID != nil && *matched.GoToNodeID != "" {
+		jumpNode, err := s.nodeRepo.GetNode(*matched.GoToNodeID)
+		if err != nil {
+			log.Printf("[GreetingFlow] GoToNodeID %s not found: %v — falling back to matched node", *matched.GoToNodeID, err)
+		} else {
+			log.Printf("[GreetingFlow] Jumping to node %s (type=%s) via goToNodeId", jumpNode.ID, jumpNode.NodeType)
+			targetNode = jumpNode
+		}
+	}
+
+	// Send the target node's message
+	go func() {
+		if err := s.sendNodeMessage(lineAccountID, customerID, conversationID, targetNode); err != nil {
+			log.Printf("[GreetingFlow] Failed to send node %s: %v", targetNode.ID, err)
+		}
+		// Update session to point to the target node
+		session.CurrentNodeID = &targetNode.ID
+		if err := s.nodeRepo.UpsertSession(session); err != nil {
+			log.Printf("[GreetingFlow] Failed to update session: %v", err)
+		}
+	}()
+
+	return true
+}
+
+// handleAiReply generates an AI reply using ai-knowledge files and sends it via LINE
+func (s *Service) handleAiReply(lineAccountID, customerID, conversationID, customerMessage string, currentNode *FlowNode, session *FlowSession) {
+	if s.aiKnowledgeService == nil || s.openaiApiKey == "" {
+		log.Printf("[GreetingFlow] AI knowledge service or OpenAI API key not configured — skipping AI reply")
+		return
+	}
+
+	// Get tenant ID from conversation
+	var tenantID string
+	err := s.nodeRepo.db.DB.QueryRow(`SELECT tenant_id FROM conversations WHERE id = $1`, conversationID).Scan(&tenantID)
+	if err != nil {
+		log.Printf("[GreetingFlow] Failed to get tenant ID for conversation %s: %v", conversationID, err)
+		return
+	}
+
+	log.Printf("[GreetingFlow] AI Reply — tenantID=%s, conversationID=%s, customerMessage='%s'", tenantID, conversationID, customerMessage)
+
+	// Get active AI knowledge files
+	aiFiles, err := s.aiKnowledgeService.ListActive(tenantID)
+	if err != nil {
+		log.Printf("[GreetingFlow] Failed to get AI knowledge files: %v", err)
+		return
+	}
+
+	log.Printf("[GreetingFlow] Found %d active AI knowledge files for tenant %s", len(aiFiles), tenantID)
+	for i, f := range aiFiles {
+		log.Printf("[GreetingFlow]   file[%d]: %s (contentLen=%d, active=%v)", i, f.FileName, len(f.Content), f.IsActive)
+	}
+
+	if len(aiFiles) == 0 {
+		log.Printf("[GreetingFlow] No active AI knowledge files for tenant %s — skipping AI reply", tenantID)
+		return
+	}
+
+	// Build knowledge context from files
+	var fileContext strings.Builder
+	for _, f := range aiFiles {
+		if f.Content != "" {
+			fileContext.WriteString(fmt.Sprintf("--- ไฟล์: %s ---\n", f.FileName))
+			content := f.Content
+			contentRunes := []rune(content)
+			if len(contentRunes) > 15000 {
+				content = string(contentRunes[:15000]) + "\n...(ตัดเนื้อหาส่วนที่เหลือ)"
+			}
+			fileContext.WriteString(content)
+			fileContext.WriteString("\n\n")
+		}
+	}
+
+	if fileContext.Len() == 0 {
+		log.Printf("[GreetingFlow] AI knowledge files have no content — skipping AI reply")
+		return
+	}
+
+	// Build system prompt
+	systemPrompt := "คุณเป็นผู้ช่วยตอบคำถามลูกค้าอัตโนมัติ ตอบสุภาพ กระชับ เป็นมิตร\n\n"
+	systemPrompt += "ข้อมูล Q&A จากไฟล์ความรู้:\n"
+	systemPrompt += fileContext.String()
+	systemPrompt += "\nกฎสำคัญ (ต้องทำตามทุกข้อ):\n"
+	systemPrompt += "1. ข้อมูลข้างบนเป็นรูปแบบ Q&A (คำถาม-คำตอบ) — เมื่อลูกค้าถามคำถาม ให้หาคำถาม (Q) ที่ตรงกับสิ่งที่ลูกค้าถามมากที่สุด แล้วตอบด้วยคำตอบ (A) ที่คู่กันเท่านั้น\n"
+	systemPrompt += "2. ห้ามนำคำตอบจากคำถามอื่นมาปนกัน — ต้องตอบจาก A ที่คู่กับ Q ที่ตรงกับคำถามลูกค้าเท่านั้น\n"
+	systemPrompt += "3. ห้ามแต่งเติมข้อมูลเอง ห้ามสรุปรวมจากหลาย Q&A\n"
+	systemPrompt += "4. ถ้าไม่มี Q ที่ตรงกับคำถามลูกค้าเลย ให้ตอบว่า \"ขอส่งต่อให้แอดมินตอบนะคะ รอสักครู่ค่ะ\"\n"
+	systemPrompt += "5. ตอบเป็นภาษาไทย ยกเว้นลูกค้าถามเป็นภาษาอื่น\n"
+	systemPrompt += "6. ห้ามใช้ markdown หรือ formatting พิเศษ ตอบเป็นข้อความธรรมดา\n"
+
+	log.Printf("[GreetingFlow] System prompt length: %d chars, fileContext length: %d chars", len(systemPrompt), fileContext.Len())
+	// Log first 500 chars of file context for debugging
+	contextPreview := fileContext.String()
+	if len(contextPreview) > 500 {
+		contextPreview = contextPreview[:500] + "..."
+	}
+	log.Printf("[GreetingFlow] File context preview: %s", contextPreview)
+
+	// Call OpenAI
+	client := openai.NewClient(s.openaiApiKey)
+	resp, err := client.CreateChatCompletion(
+		context.Background(),
+		openai.ChatCompletionRequest{
+			Model: openai.GPT4oMini,
+			Messages: []openai.ChatCompletionMessage{
+				{Role: openai.ChatMessageRoleSystem, Content: systemPrompt},
+				{Role: openai.ChatMessageRoleUser, Content: customerMessage},
+			},
+			MaxTokens:   500,
+			Temperature: 0.1,
+		},
+	)
+	if err != nil {
+		log.Printf("[GreetingFlow] OpenAI error: %v", err)
+		return
+	}
+
+	if len(resp.Choices) == 0 {
+		log.Printf("[GreetingFlow] OpenAI returned no choices")
+		return
+	}
+
+	reply := strings.TrimSpace(resp.Choices[0].Message.Content)
+	if reply == "" {
+		return
+	}
+
+	log.Printf("[GreetingFlow] AI reply: %s", reply)
+
+	// Send reply via LINE
+	account, err := s.lineService.GetByIDWithSecret(lineAccountID)
+	if err != nil {
+		log.Printf("[GreetingFlow] Failed to get LINE account: %v", err)
+		return
+	}
+	lineClient := line.NewClient(account.AccessToken)
+	if err := lineClient.PushMessage(customerID, reply); err != nil {
+		log.Printf("[GreetingFlow] Failed to send AI reply: %v", err)
+		return
+	}
+
+	// Save message to DB
+	now := time.Now()
+	msg := &message.Message{
+		ID:             uuid.New().String(),
+		ConversationID: conversationID,
+		Content:        reply,
+		Sender:         "agent",
+		Status:         "sent",
+		Timestamp:      now,
+	}
+	if err := s.messageRepo.Create(msg); err != nil {
+		log.Printf("[GreetingFlow] Failed to save AI reply to DB: %v", err)
+	}
+
+	// Broadcast via WebSocket
+	s.hub.BroadcastToTenant(account.TenantID, realtime.Message{
+		Type: "new_message",
+		Payload: map[string]interface{}{
+			"conversationId": conversationID,
+			"message":        msg,
+		},
+	})
+
+	// After AI reply, update session: if current node has goToNodeId, jump there
+	if currentNode.GoToNodeID != nil && *currentNode.GoToNodeID != "" {
+		jumpNode, jumpErr := s.nodeRepo.GetNode(*currentNode.GoToNodeID)
+		if jumpErr == nil {
+			log.Printf("[GreetingFlow] AI reply done — jumping session to goToNodeId %s", jumpNode.ID)
+			session.CurrentNodeID = &jumpNode.ID
+			if err := s.nodeRepo.UpsertSession(session); err != nil {
+				log.Printf("[GreetingFlow] Failed to update session after AI reply: %v", err)
+			}
+			// Send the target node's message so user sees the menu again
+			if sendErr := s.sendNodeMessage(lineAccountID, customerID, conversationID, jumpNode); sendErr != nil {
+				log.Printf("[GreetingFlow] Failed to send jump node message after AI reply: %v", sendErr)
+			}
+		} else {
+			log.Printf("[GreetingFlow] GoToNodeID %s not found after AI reply: %v", *currentNode.GoToNodeID, jumpErr)
+		}
+	}
+}
+
+// handleCapturedResponse captures user free-text response and sends Telegram notification
+func (s *Service) handleCapturedResponse(lineAccountID, customerID, conversationID string, currentNode *FlowNode, messageText string) {
+	// Get customer name + LINE OA name from conversation
+	customerName := customerID
+	var tenantID string
+	var lineOAName string
+	row := s.nodeRepo.db.DB.QueryRow(`
+		SELECT c.customer_name, c.tenant_id, COALESCE(la.name, '')
+		FROM conversations c
+		LEFT JOIN line_accounts la ON la.id = c.line_account_id
+		WHERE c.id = $1`, conversationID)
+	if err := row.Scan(&customerName, &tenantID, &lineOAName); err != nil {
+		log.Printf("[GreetingFlow] Failed to get customer info: %v", err)
+	}
+
+	// Get greeting message name for the title
+	greetingName := ""
+	if currentNode.GreetingID != "" {
+		var gName string
+		gRow := s.nodeRepo.db.DB.QueryRow(`SELECT COALESCE(name, '') FROM greeting_messages WHERE id = $1`, currentNode.GreetingID)
+		if gRow.Scan(&gName) == nil {
+			greetingName = gName
+		}
+	}
+
+	// Parse user message lines: line1=ชื่อบัญชี, line2=เลขบัญชี, line3=ธนาคาร
+	lines := strings.Split(strings.TrimSpace(messageText), "\n")
+	accountName := ""
+	accountNumber := ""
+	bankName := ""
+	if len(lines) >= 1 {
+		accountName = strings.TrimSpace(lines[0])
+	}
+	if len(lines) >= 2 {
+		accountNumber = strings.TrimSpace(lines[1])
+	}
+	if len(lines) >= 3 {
+		bankName = strings.TrimSpace(lines[2])
+	}
+
+	// Determine registration method from node trigger
+	method := currentNode.TriggerText
+	if method == "" {
+		method = "N/A"
+	}
+
+	// Build Telegram message in the requested format
+	titleName := greetingName
+	if titleName == "" {
+		titleName = lineOAName
+	}
+
+	// Build detail section based on registration method
+	methodLower := strings.ToLower(method)
+	var detailSection string
+	if strings.Contains(methodLower, "วอลเลท") || strings.Contains(methodLower, "wallet") || strings.Contains(methodLower, "ทรู") {
+		// TrueWallet format: line1=ชื่อบัญชี, line2=เบอร์วอเลท
+		walletPhone := accountNumber // line2
+		detailSection = fmt.Sprintf(
+			"วิธีสมัคร: %s\n"+
+				"ชื่อบัญชี: %s\n"+
+				"เบอร์วอเลท: %s",
+			method, accountName, walletPhone)
+	} else {
+		// Bank format: line1=ชื่อบัญชี, line2=เลขบัญชี, line3=ธนาคาร
+		detailSection = fmt.Sprintf(
+			"วิธีสมัคร: %s\n"+
+				"ชื่อบัญชี: %s\n"+
+				"ธนาคาร: %s\n"+
+				"เลขบัญชี/Wallet: %s",
+			method, accountName, bankName, accountNumber)
+	}
+
+	// Send Telegram notification (does not require IsEnabled — that's for OTP only)
+	if s.telegramNotify != nil && tenantID != "" {
+		settings, err := s.telegramNotify.GetSettings(tenantID)
+		log.Printf("[GreetingFlow] Telegram settings for tenant %s: err=%v, settings=%+v", tenantID, err, settings)
+		if err == nil && settings != nil && settings.BotToken != "" && settings.ChatID != "" {
+			telegramMsg := fmt.Sprintf(
+				"🆕 สมัครสมาชิกใหม่ (%s)\n\n"+
+					"Line: %s\n"+
+					"Username: N/A\n\n"+
+					"%s\n\n"+
+					"⏳ รอดำเนินการสมัคร",
+				titleName, customerName, detailSection)
+			log.Printf("[GreetingFlow] Sending Telegram notification: %s", telegramMsg)
+			s.sendTelegramNotification(settings.BotToken, settings.ChatID, telegramMsg)
+		} else {
+			log.Printf("[GreetingFlow] Telegram settings not configured or missing bot_token/chat_id for tenant %s", tenantID)
+		}
+	} else {
+		log.Printf("[GreetingFlow] telegramNotify service is nil or tenantID empty: notify=%v, tenantID=%s", s.telegramNotify != nil, tenantID)
+	}
+
+	log.Printf("[GreetingFlow] Captured response on node %s, session already deleted", currentNode.ID)
+}
+
+// sendTelegramNotification sends a message via Telegram Bot API
+func (s *Service) sendTelegramNotification(botToken, chatID, message string) {
+	apiURL := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", botToken)
+	body := map[string]string{
+		"chat_id": chatID,
+		"text":    message,
+	}
+	jsonBody, err := json.Marshal(body)
+	if err != nil {
+		log.Printf("[GreetingFlow] Failed to marshal Telegram payload: %v", err)
+		return
+	}
+	resp, err := http.Post(apiURL, "application/json", bytes.NewReader(jsonBody))
+	if err != nil {
+		log.Printf("[GreetingFlow] Failed to send Telegram notification: %v", err)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		var respBody []byte
+		respBody, _ = io.ReadAll(resp.Body)
+		log.Printf("[GreetingFlow] Telegram API returned status %d: %s", resp.StatusCode, string(respBody))
+	} else {
+		log.Printf("[GreetingFlow] Telegram notification sent successfully")
+	}
+}
+
+// sendNodeMessage sends a flow node's content via LINE
+func (s *Service) sendNodeMessage(lineAccountID, customerID, conversationID string, node *FlowNode) error {
+	account, err := s.lineService.GetByIDWithSecret(lineAccountID)
+	if err != nil {
+		return err
+	}
+	client := line.NewClient(account.AccessToken)
+
+	switch node.NodeType {
+	case "imagemap":
+		imgmap := &line.ImagemapMessage{
+			BaseURL:     node.ImagemapData.BaseURL,
+			AltText:     node.ImagemapData.AltText,
+			MessageText: node.ImagemapData.MessageText,
+			BaseSize:    line.ImagemapSize{Width: node.ImagemapData.BaseSize.Width, Height: node.ImagemapData.BaseSize.Height},
+		}
+		for _, a := range node.ImagemapData.Actions {
+			imgmap.Actions = append(imgmap.Actions, line.ImagemapAction{
+				Type: a.Type,
+				Text: a.Text,
+				Area: line.ImagemapArea{X: a.Area.X, Y: a.Area.Y, Width: a.Area.Width, Height: a.Area.Height},
+			})
+		}
+		if err := client.PushImagemapMessage(customerID, imgmap); err != nil {
+			return err
+		}
+		// Save to DB
+		now := time.Now()
+		msg := &message.Message{
+			ID:             uuid.New().String(),
+			ConversationID: conversationID,
+			Content:        "[Imagemap] " + node.ImagemapData.AltText,
+			Sender:         "agent",
+			Status:         "sent",
+			Timestamp:      now,
+		}
+		s.messageRepo.Create(msg)
+		s.hub.BroadcastToTenant(account.TenantID, realtime.Message{
+			Type:    "new_message",
+			Payload: map[string]interface{}{"conversationId": conversationID, "message": msg},
+		})
+	default: // "text"
+		if node.MessageText != "" {
+			if len(node.QuickReplies) > 0 {
+				client.PushMessageWithQuickReply(customerID, node.MessageText, []string(node.QuickReplies))
+			} else {
+				client.PushMessage(customerID, node.MessageText)
+			}
+			now := time.Now()
+			msg := &message.Message{
+				ID:             uuid.New().String(),
+				ConversationID: conversationID,
+				Content:        node.MessageText,
+				Sender:         "agent",
+				Status:         "sent",
+				Timestamp:      now,
+			}
+			s.messageRepo.Create(msg)
+			s.hub.BroadcastToTenant(account.TenantID, realtime.Message{
+				Type:    "new_message",
+				Payload: map[string]interface{}{"conversationId": conversationID, "message": msg},
+			})
+		}
+		if node.ImageURL != "" && node.ImageURL != "-" {
+			client.PushImageMessage(customerID, node.ImageURL)
+		}
+	}
+
+	log.Printf("[GreetingFlow] Sent node %s (type=%s) to %s", node.ID, node.NodeType, customerID)
+	return nil
+}
