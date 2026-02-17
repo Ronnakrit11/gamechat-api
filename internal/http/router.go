@@ -2,7 +2,9 @@ package http
 
 import (
 	"context"
+	"io"
 	"log"
+	nethttp "net/http"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -68,6 +70,33 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 		return c.JSON(fiber.Map{
 			"status": "ok",
 		})
+	})
+
+	// Image proxy (for PDF logo - avoids CORS issues with R2)
+	app.Get("/api/proxy-image", func(c *fiber.Ctx) error {
+		imageURL := c.Query("url")
+		if imageURL == "" {
+			return c.Status(400).JSON(fiber.Map{"error": "missing url parameter"})
+		}
+		resp, err := nethttp.Get(imageURL)
+		if err != nil {
+			return c.Status(502).JSON(fiber.Map{"error": "failed to fetch image"})
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			return c.Status(502).JSON(fiber.Map{"error": "image fetch returned non-200"})
+		}
+		contentType := resp.Header.Get("Content-Type")
+		if contentType == "" {
+			contentType = "image/png"
+		}
+		c.Set("Content-Type", contentType)
+		c.Set("Cache-Control", "public, max-age=86400")
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": "failed to read image"})
+		}
+		return c.Send(body)
 	})
 
 	// Queue status endpoint for debugging
