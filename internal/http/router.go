@@ -153,7 +153,7 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 	// LINE channel routes
 	lineRepo := line.NewRepository(db)
 	lineService := line.NewService(lineRepo)
-	lineAPIBaseURL := "https://api.expert8solution.cloud"
+	lineAPIBaseURL := "https://game.expert8sols.com"
 	lineHandler := line.NewHandler(lineService, lineAPIBaseURL)
 	lineWebhook := line.NewWebhookHandler(lineService, hub, messageQueue, r2)
 
@@ -262,7 +262,7 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 	// Facebook Messenger channel routes
 	facebookRepo := facebook.NewRepository(db)
 	facebookService := facebook.NewService(facebookRepo)
-	apiBaseURL := "https://api.expert8solution.cloud"
+	apiBaseURL := "https://game.expert8sols.com"
 	facebookHandler := facebook.NewHandler(facebookService, cfg.FrontendURL, cfg.FacebookAppID, cfg.FacebookAppSecret, apiBaseURL)
 	facebookWebhook := facebook.NewWebhookHandler(facebookRepo, hub, r2)
 

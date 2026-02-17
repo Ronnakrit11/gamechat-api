@@ -178,7 +178,7 @@ func (h *Handler) GetWebhookURL(c *fiber.Ctx) error {
 		})
 	}
 
-	webhookURL := "https://api.expert8solution.cloud/webhook/instagram/" + account.InstagramAccountID
+	webhookURL := "https://game.expert8sols.com/webhook/instagram/" + account.InstagramAccountID
 
 	return c.JSON(fiber.Map{
 		"webhookUrl": webhookURL,
