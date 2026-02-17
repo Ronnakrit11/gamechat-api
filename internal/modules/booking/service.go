@@ -128,8 +128,11 @@ func (s *Service) getValidAccessToken(tenantID string) (string, error) {
 		return "", fmt.Errorf("google calendar not connected")
 	}
 
+	log.Printf("[Google] Token expiry: %s, now: %s", token.TokenExpiry.Format(time.RFC3339), time.Now().Format(time.RFC3339))
+
 	// Check if token is expired (with 5 min buffer)
 	if time.Now().After(token.TokenExpiry.Add(-5 * time.Minute)) {
+		log.Printf("[Google] Token expired, refreshing...")
 		newToken, err := s.refreshAccessToken(token.RefreshToken)
 		if err != nil {
 			return "", fmt.Errorf("failed to refresh token: %w", err)
@@ -202,6 +205,8 @@ func (s *Service) GetCalendarEvents(tenantID string, startTime, endTime time.Tim
 		url.QueryEscape(endTime.Format(time.RFC3339)),
 	)
 
+	log.Printf("[Google Calendar] Fetching events: %s to %s", startTime.Format(time.RFC3339), endTime.Format(time.RFC3339))
+
 	req, _ := http.NewRequest("GET", apiURL, nil)
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 
@@ -213,6 +218,7 @@ func (s *Service) GetCalendarEvents(tenantID string, startTime, endTime time.Tim
 
 	if resp.StatusCode != 200 {
 		body, _ := io.ReadAll(resp.Body)
+		log.Printf("[Google Calendar] API error %d: %s", resp.StatusCode, string(body))
 		return nil, fmt.Errorf("calendar API returned %d: %s", resp.StatusCode, string(body))
 	}
 
@@ -283,6 +289,8 @@ func (s *Service) CreateGoogleEvent(tenantID string, booking *Booking) (string, 
 	}
 
 	bodyBytes, _ := json.Marshal(eventBody)
+	log.Printf("[Google Calendar] Creating event: %s at %s", booking.Title, booking.StartTime.Format(time.RFC3339))
+
 	req, _ := http.NewRequest("POST", "https://www.googleapis.com/calendar/v3/calendars/primary/events", strings.NewReader(string(bodyBytes)))
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Content-Type", "application/json")
@@ -293,13 +301,16 @@ func (s *Service) CreateGoogleEvent(tenantID string, booking *Booking) (string, 
 	}
 	defer resp.Body.Close()
 
+	respBody, _ := io.ReadAll(resp.Body)
+	log.Printf("[Google Calendar] Create event response %d: %s", resp.StatusCode, string(respBody))
+
 	if resp.StatusCode != 200 {
-		body, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("create event returned %d: %s", resp.StatusCode, string(body))
+		return "", fmt.Errorf("create event returned %d: %s", resp.StatusCode, string(respBody))
 	}
 
 	var created googleCalendarEvent
-	json.NewDecoder(resp.Body).Decode(&created)
+	json.Unmarshal(respBody, &created)
+	log.Printf("[Google Calendar] Created event ID: %s", created.ID)
 	return created.ID, nil
 }
 
@@ -391,7 +402,8 @@ func (s *Service) GetFreeSlots(tenantID string, date time.Time) ([]FreeSlot, err
 
 	events, err := s.GetCalendarEvents(tenantID, dayStart, dayEnd)
 	if err != nil {
-		return nil, err
+		log.Printf("[Booking] GetCalendarEvents failed for free slots, showing all slots as free: %v", err)
+		events = []CalendarEvent{} // Show all slots as free if calendar fails
 	}
 
 	// Build busy intervals
