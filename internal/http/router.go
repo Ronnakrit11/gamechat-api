@@ -26,6 +26,8 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/channel/waha"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/wasender"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/whatsapp"
+	"github.com/ronnakrit/chat-api/internal/modules/companyinfo"
+	"github.com/ronnakrit/chat-api/internal/modules/document"
 	"github.com/ronnakrit/chat-api/internal/modules/followup"
 	"github.com/ronnakrit/chat-api/internal/modules/greeting"
 	"github.com/ronnakrit/chat-api/internal/modules/inbox"
@@ -33,6 +35,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/message"
 	pkg "github.com/ronnakrit/chat-api/internal/modules/package"
 	"github.com/ronnakrit/chat-api/internal/modules/performance"
+	"github.com/ronnakrit/chat-api/internal/modules/product"
 	"github.com/ronnakrit/chat-api/internal/modules/tag"
 	"github.com/ronnakrit/chat-api/internal/modules/telegramnotify"
 	"github.com/ronnakrit/chat-api/internal/modules/translate"
@@ -658,6 +661,39 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 	adminStatsGroup.Get("/", adminStatsHandler.GetAdminStats)
 	adminStatsGroup.Get("/daily", adminStatsHandler.GetAdminDailyStats)
 	adminStatsGroup.Get("/hourly", adminStatsHandler.GetAdminHourlyStats)
+
+	// Product routes
+	productRepo := product.NewRepository(db)
+	productService := product.NewService(productRepo)
+	productHandler := product.NewHandler(productService)
+
+	productGroup := api.Group("/products", middleware.Protected(cfg.JWTSecret))
+	productGroup.Get("/", productHandler.List)
+	productGroup.Post("/", productHandler.Create)
+	productGroup.Get("/:id", productHandler.Get)
+	productGroup.Put("/:id", productHandler.Update)
+	productGroup.Delete("/:id", productHandler.Delete)
+
+	// Company Info routes
+	companyInfoRepo := companyinfo.NewRepository(db)
+	companyInfoService := companyinfo.NewService(companyInfoRepo)
+	companyInfoHandler := companyinfo.NewHandler(companyInfoService)
+
+	companyInfoGroup := api.Group("/company-info", middleware.Protected(cfg.JWTSecret))
+	companyInfoGroup.Get("/", companyInfoHandler.Get)
+	companyInfoGroup.Put("/", companyInfoHandler.Save)
+
+	// Document routes
+	documentRepo := document.NewRepository(db)
+	documentService := document.NewService(documentRepo)
+	documentHandler := document.NewHandler(documentService)
+
+	documentGroup := api.Group("/documents", middleware.Protected(cfg.JWTSecret))
+	documentGroup.Get("/", documentHandler.List)
+	documentGroup.Post("/", documentHandler.Create)
+	documentGroup.Get("/:id", documentHandler.Get)
+	documentGroup.Put("/:id/status", documentHandler.UpdateStatus)
+	documentGroup.Delete("/:id", documentHandler.Delete)
 
 	// Follow-up Flow routes
 	followUpRepo := followup.NewRepository(db)

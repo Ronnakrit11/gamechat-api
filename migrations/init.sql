@@ -533,3 +533,59 @@ CREATE INDEX IF NOT EXISTS idx_admin_otp_admin ON admin_otp(admin_id);
 
 -- Create view for tiktokshop_accounts (alias)
 CREATE OR REPLACE VIEW tiktokshop_accounts AS SELECT * FROM tiktok_shop_accounts;
+
+-- Products/Services table
+CREATE TABLE IF NOT EXISTS products (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    name VARCHAR(255) NOT NULL,
+    description TEXT,
+    price DECIMAL(12,2) NOT NULL DEFAULT 0,
+    unit VARCHAR(50) DEFAULT '',
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_products_tenant_id ON products(tenant_id);
+
+-- Company info (per tenant)
+CREATE TABLE IF NOT EXISTS company_info (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL UNIQUE REFERENCES tenants(id) ON DELETE CASCADE,
+    company_name VARCHAR(255) DEFAULT '',
+    address TEXT DEFAULT '',
+    tax_id VARCHAR(50) DEFAULT '',
+    phone VARCHAR(50) DEFAULT '',
+    email VARCHAR(255) DEFAULT '',
+    logo_url TEXT DEFAULT '',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_company_info_tenant_id ON company_info(tenant_id);
+
+-- Documents table (quotation, invoice, receipt)
+CREATE TABLE IF NOT EXISTS documents (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    document_type VARCHAR(20) NOT NULL DEFAULT 'quotation',
+    document_number VARCHAR(50) NOT NULL DEFAULT '',
+    customer_name VARCHAR(255) DEFAULT '',
+    customer_address TEXT DEFAULT '',
+    customer_phone VARCHAR(50) DEFAULT '',
+    customer_email VARCHAR(255) DEFAULT '',
+    items JSONB DEFAULT '[]',
+    subtotal DECIMAL(12,2) NOT NULL DEFAULT 0,
+    vat_rate DECIMAL(5,2) NOT NULL DEFAULT 7,
+    vat_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+    total DECIMAL(12,2) NOT NULL DEFAULT 0,
+    notes TEXT DEFAULT '',
+    status VARCHAR(20) DEFAULT 'draft',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_documents_tenant_id ON documents(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_documents_document_type ON documents(tenant_id, document_type);
+CREATE INDEX IF NOT EXISTS idx_documents_created_at ON documents(created_at DESC);
