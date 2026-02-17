@@ -730,14 +730,14 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 	bookingService := booking.NewService(bookingRepo, cfg)
 	bookingHandler := booking.NewHandler(bookingService)
 
-	// Google OAuth routes
+	// Google OAuth callback (public - no auth required, must be before protected group)
+	api.Get("/google/callback", bookingHandler.OAuthCallback)
+
+	// Google OAuth routes (protected)
 	googleGroup := api.Group("/google", middleware.Protected(cfg.JWTSecret))
 	googleGroup.Get("/auth-url", bookingHandler.GetAuthURL)
 	googleGroup.Get("/status", bookingHandler.GetConnectionStatus)
 	googleGroup.Delete("/disconnect", bookingHandler.Disconnect)
-
-	// Google OAuth callback (public - no auth required)
-	api.Get("/google/callback", bookingHandler.OAuthCallback)
 
 	// Booking CRUD routes
 	bookingGroup := api.Group("/bookings", middleware.Protected(cfg.JWTSecret))
