@@ -37,17 +37,8 @@ func (s *Service) GetAuthURL(tenantID string) string {
 }
 
 func (s *Service) getRedirectURI() string {
-	frontendURL := s.cfg.FrontendURL
-	if frontendURL == "" {
-		frontendURL = "http://localhost:3000"
-	}
-	// Use the API URL for callback, not frontend
-	apiURL := strings.Replace(frontendURL, ":3000", ":3002", 1)
-	// If it's a production URL, use the same domain
-	if strings.Contains(frontendURL, "expert8sols.com") {
-		apiURL = "https://game.expert8sols.com"
-	}
-	return apiURL + "/api/google/callback"
+	// Always use the production URL for Google OAuth redirect
+	return "https://game.expert8sols.com/api/google/callback"
 }
 
 type googleTokenResponse struct {
@@ -181,10 +172,10 @@ func (s *Service) refreshAccessToken(refreshToken string) (*googleTokenResponse,
 // ---- Google Calendar API ----
 
 type googleCalendarEvent struct {
-	ID      string `json:"id"`
-	Summary string `json:"summary"`
+	ID          string `json:"id"`
+	Summary     string `json:"summary"`
 	Description string `json:"description"`
-	Start   struct {
+	Start       struct {
 		DateTime string `json:"dateTime"`
 		Date     string `json:"date"`
 	} `json:"start"`
@@ -395,8 +386,8 @@ func (s *Service) CancelBooking(tenantID, id string) error {
 
 func (s *Service) GetFreeSlots(tenantID string, date time.Time) ([]FreeSlot, error) {
 	loc, _ := time.LoadLocation("Asia/Bangkok")
-	dayStart := time.Date(date.Year(), date.Month(), date.Day(), 9, 0, 0, 0, loc)  // 09:00
-	dayEnd := time.Date(date.Year(), date.Month(), date.Day(), 18, 0, 0, 0, loc)    // 18:00
+	dayStart := time.Date(date.Year(), date.Month(), date.Day(), 9, 0, 0, 0, loc) // 09:00
+	dayEnd := time.Date(date.Year(), date.Month(), date.Day(), 18, 0, 0, 0, loc)  // 18:00
 
 	events, err := s.GetCalendarEvents(tenantID, dayStart, dayEnd)
 	if err != nil {
