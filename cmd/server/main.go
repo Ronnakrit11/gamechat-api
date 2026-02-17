@@ -60,6 +60,7 @@ func main() {
 
 	// Create Fiber app
 	app := fiber.New(fiber.Config{
+		BodyLimit: 20 * 1024 * 1024, // 20MB
 		ErrorHandler: func(c *fiber.Ctx, err error) error {
 			code := fiber.StatusInternalServerError
 			if e, ok := err.(*fiber.Error); ok {
