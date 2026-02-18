@@ -22,7 +22,7 @@ func (r *Repository) Create(a *Appointment) error {
 
 	query := `
 		INSERT INTO appointments (id, tenant_id, patient_id, doctor_id, service_id, conversation_id, booking_id, appointment_date, start_time, end_time, room, status, notes, is_walkin, queue_number, created_at, updated_at)
-		VALUES ($1, $2, NULLIF($3,''), NULLIF($4,''), NULLIF($5,''), NULLIF($6,''), NULLIF($7,''), $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+		VALUES ($1::uuid, $2::uuid, CASE WHEN $3='' THEN NULL ELSE $3::uuid END, CASE WHEN $4='' THEN NULL ELSE $4::uuid END, CASE WHEN $5='' THEN NULL ELSE $5::uuid END, CASE WHEN $6='' THEN NULL ELSE $6::uuid END, CASE WHEN $7='' THEN NULL ELSE $7::uuid END, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 	`
 
 	_, err := r.db.DB.Exec(query,
@@ -148,7 +148,7 @@ func (r *Repository) Update(a *Appointment) error {
 
 	query := `
 		UPDATE appointments
-		SET patient_id = NULLIF($1,'')::uuid, doctor_id = NULLIF($2,'')::uuid, service_id = NULLIF($3,'')::uuid,
+		SET patient_id = CASE WHEN $1='' THEN NULL ELSE $1::uuid END, doctor_id = CASE WHEN $2='' THEN NULL ELSE $2::uuid END, service_id = CASE WHEN $3='' THEN NULL ELSE $3::uuid END,
 			appointment_date = $4, start_time = $5, end_time = $6, room = $7, status = $8, notes = $9,
 			is_walkin = $10, queue_number = $11, updated_at = $12
 		WHERE id = $13 AND tenant_id = $14
