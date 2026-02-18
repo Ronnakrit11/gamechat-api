@@ -73,3 +73,15 @@ func (s *Service) GetNextQueueNumber(tenantID, date string) (int, error) {
 func (s *Service) GetTodayStats(tenantID string) (int, int, int, error) {
 	return s.repo.GetTodayStats(tenantID)
 }
+
+func (s *Service) GetDashboardStats(tenantID string) (*DashboardStats, error) {
+	return s.repo.GetDashboardStats(tenantID)
+}
+
+func (s *Service) GetPopularServices(tenantID string) ([]PopularService, error) {
+	return s.repo.GetPopularServices(tenantID)
+}
+
+func (s *Service) GetTopTherapists(tenantID string) ([]TopTherapist, error) {
+	return s.repo.GetTopTherapists(tenantID)
+}

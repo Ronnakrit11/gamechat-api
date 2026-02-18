@@ -967,6 +967,7 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 	spaBookingGroup.Get("/", spaBookingHandler.List)
 	spaBookingGroup.Post("/", spaBookingHandler.Create)
 	spaBookingGroup.Get("/today-stats", spaBookingHandler.GetTodayStats)
+	spaBookingGroup.Get("/dashboard", spaBookingHandler.GetDashboardStats)
 	spaBookingGroup.Get("/:id", spaBookingHandler.Get)
 	spaBookingGroup.Put("/:id", spaBookingHandler.Update)
 	spaBookingGroup.Put("/:id/status", spaBookingHandler.UpdateStatus)

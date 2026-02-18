@@ -182,3 +182,119 @@ func (r *Repository) GetTodayStats(tenantID string) (total int, completed int, w
 	err = r.db.DB.QueryRow(query, tenantID, today).Scan(&total, &completed, &waiting)
 	return
 }
+
+type DashboardStats struct {
+	TodayBookings    int     `json:"todayBookings"`
+	TodayCompleted   int     `json:"todayCompleted"`
+	TodayWaiting     int     `json:"todayWaiting"`
+	TodayRevenue     float64 `json:"todayRevenue"`
+	MonthRevenue     float64 `json:"monthRevenue"`
+	MonthBookings    int     `json:"monthBookings"`
+	ActiveTherapists int     `json:"activeTherapists"`
+	ActiveRooms      int     `json:"activeRooms"`
+	ActivePackages   int     `json:"activePackages"`
+	AvgRating        float64 `json:"avgRating"`
+	TotalReviews     int     `json:"totalReviews"`
+}
+
+func (r *Repository) GetDashboardStats(tenantID string) (*DashboardStats, error) {
+	s := &DashboardStats{}
+	today := time.Now().Format("2006-01-02")
+	month := time.Now().Format("2006-01")
+
+	// Today bookings
+	r.db.DB.QueryRow(`
+		SELECT COUNT(*), COUNT(*) FILTER (WHERE status IN ('completed','paid')), COUNT(*) FILTER (WHERE status IN ('booked','confirmed','arrived'))
+		FROM spa_bookings WHERE tenant_id=$1 AND booking_date=$2
+	`, tenantID, today).Scan(&s.TodayBookings, &s.TodayCompleted, &s.TodayWaiting)
+
+	// Today revenue
+	r.db.DB.QueryRow(`
+		SELECT COALESCE(SUM(total),0) FROM spa_billing WHERE tenant_id=$1 AND status='paid' AND created_at::date = $2::date
+	`, tenantID, today).Scan(&s.TodayRevenue)
+
+	// Month revenue + bookings
+	r.db.DB.QueryRow(`
+		SELECT COALESCE(SUM(total),0) FROM spa_billing WHERE tenant_id=$1 AND status='paid' AND to_char(created_at,'YYYY-MM')=$2
+	`, tenantID, month).Scan(&s.MonthRevenue)
+
+	r.db.DB.QueryRow(`
+		SELECT COUNT(*) FROM spa_bookings WHERE tenant_id=$1 AND to_char(booking_date::date,'YYYY-MM')=$2
+	`, tenantID, month).Scan(&s.MonthBookings)
+
+	// Active counts
+	r.db.DB.QueryRow(`SELECT COUNT(*) FROM therapists WHERE tenant_id=$1 AND is_active=true`, tenantID).Scan(&s.ActiveTherapists)
+	r.db.DB.QueryRow(`SELECT COUNT(*) FROM spa_rooms WHERE tenant_id=$1 AND is_active=true`, tenantID).Scan(&s.ActiveRooms)
+	r.db.DB.QueryRow(`SELECT COUNT(*) FROM spa_member_packages WHERE tenant_id=$1 AND status='active'`, tenantID).Scan(&s.ActivePackages)
+
+	// Reviews
+	r.db.DB.QueryRow(`SELECT COALESCE(AVG(rating),0), COUNT(*) FROM spa_reviews WHERE tenant_id=$1`, tenantID).Scan(&s.AvgRating, &s.TotalReviews)
+
+	return s, nil
+}
+
+type PopularService struct {
+	ServiceName string  `json:"serviceName"`
+	Count       int     `json:"count"`
+	Revenue     float64 `json:"revenue"`
+}
+
+func (r *Repository) GetPopularServices(tenantID string) ([]PopularService, error) {
+	month := time.Now().Format("2006-01")
+	query := `
+		SELECT COALESCE(ss.name,'ไม่ระบุ'), COUNT(*), COALESCE(SUM(ss.price),0)
+		FROM spa_bookings b
+		LEFT JOIN spa_services ss ON b.service_id = ss.id
+		WHERE b.tenant_id=$1 AND to_char(b.booking_date::date,'YYYY-MM')=$2 AND b.status NOT IN ('cancelled','no_show')
+		GROUP BY ss.name ORDER BY COUNT(*) DESC LIMIT 5
+	`
+	rows, err := r.db.DB.Query(query, tenantID, month)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var services []PopularService
+	for rows.Next() {
+		var s PopularService
+		if err := rows.Scan(&s.ServiceName, &s.Count, &s.Revenue); err != nil {
+			return nil, err
+		}
+		services = append(services, s)
+	}
+	return services, nil
+}
+
+type TopTherapist struct {
+	TherapistName string  `json:"therapistName"`
+	Count         int     `json:"count"`
+	AvgRating     float64 `json:"avgRating"`
+}
+
+func (r *Repository) GetTopTherapists(tenantID string) ([]TopTherapist, error) {
+	month := time.Now().Format("2006-01")
+	query := `
+		SELECT COALESCE(t.name,'ไม่ระบุ'), COUNT(*),
+			COALESCE((SELECT AVG(rating) FROM spa_reviews WHERE therapist_id=t.id), 0)
+		FROM spa_bookings b
+		LEFT JOIN therapists t ON b.therapist_id = t.id
+		WHERE b.tenant_id=$1 AND to_char(b.booking_date::date,'YYYY-MM')=$2 AND b.status NOT IN ('cancelled','no_show')
+		AND b.therapist_id IS NOT NULL
+		GROUP BY t.id, t.name ORDER BY COUNT(*) DESC LIMIT 5
+	`
+	rows, err := r.db.DB.Query(query, tenantID, month)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var therapists []TopTherapist
+	for rows.Next() {
+		var t TopTherapist
+		if err := rows.Scan(&t.TherapistName, &t.Count, &t.AvgRating); err != nil {
+			return nil, err
+		}
+		therapists = append(therapists, t)
+	}
+	return therapists, nil
+}

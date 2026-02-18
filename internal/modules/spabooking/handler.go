@@ -208,3 +208,27 @@ func (h *Handler) GetTodayStats(c *fiber.Ctx) error {
 	}
 	return c.JSON(fiber.Map{"total": total, "completed": completed, "waiting": waiting})
 }
+
+func (h *Handler) GetDashboardStats(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+	stats, err := h.service.GetDashboardStats(tenantID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to get dashboard stats: " + err.Error()})
+	}
+
+	popular, _ := h.service.GetPopularServices(tenantID)
+	if popular == nil {
+		popular = []PopularService{}
+	}
+
+	topTherapists, _ := h.service.GetTopTherapists(tenantID)
+	if topTherapists == nil {
+		topTherapists = []TopTherapist{}
+	}
+
+	return c.JSON(fiber.Map{
+		"stats":           stats,
+		"popularServices": popular,
+		"topTherapists":   topTherapists,
+	})
+}
