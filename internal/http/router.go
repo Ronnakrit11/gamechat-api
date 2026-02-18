@@ -34,6 +34,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/channel/whatsapp"
 	"github.com/ronnakrit/chat-api/internal/modules/clinicservice"
 	"github.com/ronnakrit/chat-api/internal/modules/companyinfo"
+	"github.com/ronnakrit/chat-api/internal/modules/customer"
 	"github.com/ronnakrit/chat-api/internal/modules/doctor"
 	"github.com/ronnakrit/chat-api/internal/modules/document"
 	"github.com/ronnakrit/chat-api/internal/modules/finance"
@@ -43,6 +44,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/inbox"
 	"github.com/ronnakrit/chat-api/internal/modules/inventory"
 	"github.com/ronnakrit/chat-api/internal/modules/knowledge"
+	"github.com/ronnakrit/chat-api/internal/modules/loyalty"
 	"github.com/ronnakrit/chat-api/internal/modules/medication"
 	"github.com/ronnakrit/chat-api/internal/modules/message"
 	pkg "github.com/ronnakrit/chat-api/internal/modules/package"
@@ -981,6 +983,54 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	scGroup.Post("/", scHandler.Create)
 	scGroup.Get("/:id", scHandler.Get)
 	scGroup.Post("/:id/complete", scHandler.Complete)
+
+	// =============================================
+	// ERP Module Routes (Phase 4: CRM)
+	// =============================================
+
+	// CRM Customer routes
+	custRepo := customer.NewRepository(db)
+	custService := customer.NewService(custRepo)
+	custHandler := customer.NewHandler(custService)
+
+	custSegGroup := api.Group("/crm-segments", middleware.Protected(cfg.JWTSecret))
+	custSegGroup.Get("/", custHandler.ListSegments)
+	custSegGroup.Post("/", custHandler.CreateSegment)
+	custSegGroup.Get("/:id", custHandler.GetSegment)
+	custSegGroup.Put("/:id", custHandler.UpdateSegment)
+	custSegGroup.Delete("/:id", custHandler.DeleteSegment)
+
+	custGroup := api.Group("/crm-customers", middleware.Protected(cfg.JWTSecret))
+	custGroup.Get("/", custHandler.List)
+	custGroup.Post("/", custHandler.Create)
+	custGroup.Get("/dashboard", custHandler.GetDashboard)
+	custGroup.Get("/:id", custHandler.Get)
+	custGroup.Put("/:id", custHandler.Update)
+	custGroup.Delete("/:id", custHandler.Delete)
+	custGroup.Post("/:id/tag", custHandler.AddTag)
+	custGroup.Delete("/:id/tag", custHandler.RemoveTag)
+
+	actGroup := api.Group("/crm-activities", middleware.Protected(cfg.JWTSecret))
+	actGroup.Get("/", custHandler.ListActivities)
+	actGroup.Post("/", custHandler.CreateActivity)
+
+	// Loyalty routes
+	loyaltyRepo := loyalty.NewRepository(db)
+	loyaltyService := loyalty.NewService(loyaltyRepo)
+	loyaltyHandler := loyalty.NewHandler(loyaltyService)
+
+	tierGroup := api.Group("/crm-tiers", middleware.Protected(cfg.JWTSecret))
+	tierGroup.Get("/", loyaltyHandler.ListTiers)
+	tierGroup.Post("/", loyaltyHandler.CreateTier)
+	tierGroup.Get("/:id", loyaltyHandler.GetTier)
+	tierGroup.Put("/:id", loyaltyHandler.UpdateTier)
+	tierGroup.Delete("/:id", loyaltyHandler.DeleteTier)
+
+	loyaltyGroup := api.Group("/crm-loyalty", middleware.Protected(cfg.JWTSecret))
+	loyaltyGroup.Get("/", loyaltyHandler.ListTransactions)
+	loyaltyGroup.Post("/earn", loyaltyHandler.EarnPoints)
+	loyaltyGroup.Post("/redeem", loyaltyHandler.RedeemPoints)
+	loyaltyGroup.Post("/adjust", loyaltyHandler.AdjustPoints)
 
 	// WebSocket
 	app.Use("/ws", func(c *fiber.Ctx) error {
