@@ -805,3 +805,211 @@ CREATE TABLE IF NOT EXISTS prescription_items (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_prescription_items_prescription ON prescription_items(prescription_id);
+
+-- =============================================
+-- Spa & Massage Module Tables
+-- =============================================
+
+-- Therapists (spa staff)
+CREATE TABLE IF NOT EXISTS therapists (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    name VARCHAR(255) NOT NULL,
+    nickname VARCHAR(100) DEFAULT '',
+    phone VARCHAR(50) DEFAULT '',
+    email VARCHAR(255) DEFAULT '',
+    avatar_url TEXT DEFAULT '',
+    specialties TEXT[] DEFAULT '{}',
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_therapists_tenant ON therapists(tenant_id);
+
+-- Therapist schedules (weekly availability)
+CREATE TABLE IF NOT EXISTS therapist_schedules (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    therapist_id UUID NOT NULL REFERENCES therapists(id) ON DELETE CASCADE,
+    day_of_week INTEGER NOT NULL CHECK (day_of_week BETWEEN 0 AND 6),
+    start_time TIME NOT NULL,
+    end_time TIME NOT NULL,
+    is_available BOOLEAN DEFAULT true,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_therapist_schedules_therapist ON therapist_schedules(therapist_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_therapist_schedules_unique ON therapist_schedules(therapist_id, day_of_week);
+
+-- Spa services (massage/treatment types)
+CREATE TABLE IF NOT EXISTS spa_services (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    name VARCHAR(255) NOT NULL,
+    description TEXT DEFAULT '',
+    category VARCHAR(100) DEFAULT '',
+    price DECIMAL(12,2) NOT NULL DEFAULT 0,
+    duration_minutes INTEGER NOT NULL DEFAULT 60,
+    image_url TEXT DEFAULT '',
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_spa_services_tenant ON spa_services(tenant_id);
+
+-- Spa rooms
+CREATE TABLE IF NOT EXISTS spa_rooms (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    name VARCHAR(100) NOT NULL,
+    room_type VARCHAR(50) DEFAULT 'single',
+    capacity INTEGER NOT NULL DEFAULT 1,
+    status VARCHAR(50) DEFAULT 'available',
+    notes TEXT DEFAULT '',
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_spa_rooms_tenant ON spa_rooms(tenant_id);
+
+-- Spa bookings
+CREATE TABLE IF NOT EXISTS spa_bookings (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    customer_name VARCHAR(255) NOT NULL DEFAULT '',
+    customer_phone VARCHAR(100) DEFAULT '',
+    conversation_id UUID REFERENCES conversations(id) ON DELETE SET NULL,
+    service_id UUID REFERENCES spa_services(id) ON DELETE SET NULL,
+    therapist_id UUID REFERENCES therapists(id) ON DELETE SET NULL,
+    room_id UUID REFERENCES spa_rooms(id) ON DELETE SET NULL,
+    booking_date DATE NOT NULL,
+    start_time TIMESTAMP WITH TIME ZONE NOT NULL,
+    end_time TIMESTAMP WITH TIME ZONE NOT NULL,
+    status VARCHAR(50) DEFAULT 'booked',
+    notes TEXT DEFAULT '',
+    is_walkin BOOLEAN DEFAULT false,
+    queue_number INTEGER DEFAULT 0,
+    google_event_id VARCHAR(255) DEFAULT '',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_spa_bookings_tenant ON spa_bookings(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_spa_bookings_date ON spa_bookings(tenant_id, booking_date);
+CREATE INDEX IF NOT EXISTS idx_spa_bookings_therapist ON spa_bookings(therapist_id);
+CREATE INDEX IF NOT EXISTS idx_spa_bookings_room ON spa_bookings(room_id);
+CREATE INDEX IF NOT EXISTS idx_spa_bookings_conversation ON spa_bookings(conversation_id);
+CREATE INDEX IF NOT EXISTS idx_spa_bookings_status ON spa_bookings(tenant_id, status);
+
+-- Spa billing
+CREATE TABLE IF NOT EXISTS spa_billing (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    booking_id UUID REFERENCES spa_bookings(id) ON DELETE SET NULL,
+    customer_name VARCHAR(255) DEFAULT '',
+    receipt_number VARCHAR(50) NOT NULL DEFAULT '',
+    subtotal DECIMAL(12,2) NOT NULL DEFAULT 0,
+    discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+    discount_note VARCHAR(255) DEFAULT '',
+    vat_rate DECIMAL(5,2) NOT NULL DEFAULT 7,
+    vat_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+    total DECIMAL(12,2) NOT NULL DEFAULT 0,
+    payment_method VARCHAR(50) DEFAULT 'cash',
+    status VARCHAR(20) DEFAULT 'unpaid',
+    notes TEXT DEFAULT '',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_spa_billing_tenant ON spa_billing(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_spa_billing_booking ON spa_billing(booking_id);
+
+-- Spa billing items
+CREATE TABLE IF NOT EXISTS spa_billing_items (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    billing_id UUID NOT NULL REFERENCES spa_billing(id) ON DELETE CASCADE,
+    name VARCHAR(255) NOT NULL,
+    quantity DECIMAL(10,2) NOT NULL DEFAULT 1,
+    unit_price DECIMAL(12,2) NOT NULL DEFAULT 0,
+    total DECIMAL(12,2) NOT NULL DEFAULT 0,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_spa_billing_items_billing ON spa_billing_items(billing_id);
+
+-- Spa memberships (tiers)
+CREATE TABLE IF NOT EXISTS spa_memberships (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    name VARCHAR(100) NOT NULL,
+    tier VARCHAR(50) DEFAULT 'normal',
+    discount_percent DECIMAL(5,2) NOT NULL DEFAULT 0,
+    description TEXT DEFAULT '',
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_spa_memberships_tenant ON spa_memberships(tenant_id);
+
+-- Spa member packages (purchased by customers)
+CREATE TABLE IF NOT EXISTS spa_member_packages (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    customer_name VARCHAR(255) NOT NULL DEFAULT '',
+    customer_phone VARCHAR(100) DEFAULT '',
+    conversation_id UUID REFERENCES conversations(id) ON DELETE SET NULL,
+    membership_id UUID REFERENCES spa_memberships(id) ON DELETE SET NULL,
+    package_name VARCHAR(255) NOT NULL DEFAULT '',
+    package_type VARCHAR(50) DEFAULT 'credits',
+    total_credits DECIMAL(12,2) NOT NULL DEFAULT 0,
+    used_credits DECIMAL(12,2) NOT NULL DEFAULT 0,
+    remaining_credits DECIMAL(12,2) NOT NULL DEFAULT 0,
+    total_sessions INTEGER NOT NULL DEFAULT 0,
+    used_sessions INTEGER NOT NULL DEFAULT 0,
+    remaining_sessions INTEGER NOT NULL DEFAULT 0,
+    price DECIMAL(12,2) NOT NULL DEFAULT 0,
+    expires_at TIMESTAMP WITH TIME ZONE,
+    status VARCHAR(20) DEFAULT 'active',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_spa_member_packages_tenant ON spa_member_packages(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_spa_member_packages_conversation ON spa_member_packages(conversation_id);
+
+-- Spa package usage history
+CREATE TABLE IF NOT EXISTS spa_package_usage (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    package_id UUID NOT NULL REFERENCES spa_member_packages(id) ON DELETE CASCADE,
+    booking_id UUID REFERENCES spa_bookings(id) ON DELETE SET NULL,
+    amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+    sessions_used INTEGER NOT NULL DEFAULT 0,
+    note TEXT DEFAULT '',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_spa_package_usage_package ON spa_package_usage(package_id);
+
+-- Spa reviews
+CREATE TABLE IF NOT EXISTS spa_reviews (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    booking_id UUID REFERENCES spa_bookings(id) ON DELETE SET NULL,
+    therapist_id UUID REFERENCES therapists(id) ON DELETE SET NULL,
+    conversation_id UUID REFERENCES conversations(id) ON DELETE SET NULL,
+    customer_name VARCHAR(255) DEFAULT '',
+    rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+    comment TEXT DEFAULT '',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_spa_reviews_tenant ON spa_reviews(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_spa_reviews_therapist ON spa_reviews(therapist_id);
+
+-- Spa customer-conversation link
+CREATE TABLE IF NOT EXISTS spa_customer_conversations (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    customer_name VARCHAR(255) NOT NULL DEFAULT '',
+    customer_phone VARCHAR(100) DEFAULT '',
+    membership_id UUID REFERENCES spa_memberships(id) ON DELETE SET NULL,
+    notes TEXT DEFAULT '',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    UNIQUE(tenant_id, conversation_id)
+);
+CREATE INDEX IF NOT EXISTS idx_spa_customer_conversations_tenant ON spa_customer_conversations(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_spa_customer_conversations_conv ON spa_customer_conversations(conversation_id);

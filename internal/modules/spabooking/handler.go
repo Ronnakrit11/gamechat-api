@@ -1,0 +1,210 @@
+package spabooking
+
+import (
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/ronnakrit/chat-api/internal/http/middleware"
+)
+
+type Handler struct {
+	service *Service
+}
+
+func NewHandler(service *Service) *Handler {
+	return &Handler{service: service}
+}
+
+type CreateBookingRequest struct {
+	CustomerName   string `json:"customerName"`
+	CustomerPhone  string `json:"customerPhone"`
+	ConversationID string `json:"conversationId"`
+	ServiceID      string `json:"serviceId"`
+	TherapistID    string `json:"therapistId"`
+	RoomID         string `json:"roomId"`
+	Date           string `json:"date"`
+	StartTime      string `json:"startTime"`
+	EndTime        string `json:"endTime"`
+	Notes          string `json:"notes"`
+	IsWalkin       bool   `json:"isWalkin"`
+}
+
+func (h *Handler) Create(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+
+	var req CreateBookingRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": "Invalid request body"})
+	}
+
+	if req.Date == "" || req.StartTime == "" || req.EndTime == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": "Date, start time, and end time are required"})
+	}
+
+	startTime, err := time.Parse(time.RFC3339, req.StartTime)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": "Invalid start time format"})
+	}
+	endTime, err := time.Parse(time.RFC3339, req.EndTime)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": "Invalid end time format"})
+	}
+
+	queueNum := 0
+	if req.IsWalkin {
+		queueNum, _ = h.service.GetNextQueueNumber(tenantID, req.Date)
+	}
+
+	b := &SpaBooking{
+		TenantID:       tenantID,
+		CustomerName:   req.CustomerName,
+		CustomerPhone:  req.CustomerPhone,
+		ConversationID: req.ConversationID,
+		ServiceID:      req.ServiceID,
+		TherapistID:    req.TherapistID,
+		RoomID:         req.RoomID,
+		BookingDate:    req.Date,
+		StartTime:      startTime,
+		EndTime:        endTime,
+		Status:         "booked",
+		Notes:          req.Notes,
+		IsWalkin:       req.IsWalkin,
+		QueueNumber:    queueNum,
+	}
+
+	if req.IsWalkin {
+		b.Status = "arrived"
+	}
+
+	if err := h.service.Create(b); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": err.Error()})
+	}
+	return c.Status(fiber.StatusCreated).JSON(b)
+}
+
+func (h *Handler) List(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+	date := c.Query("date")
+	conversationID := c.Query("conversationId")
+
+	if conversationID != "" {
+		bookings, err := h.service.ListByConversation(tenantID, conversationID)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to fetch bookings: " + err.Error()})
+		}
+		if bookings == nil {
+			bookings = []*SpaBooking{}
+		}
+		return c.JSON(bookings)
+	}
+
+	bookings, err := h.service.ListByDate(tenantID, date)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to fetch bookings: " + err.Error()})
+	}
+	if bookings == nil {
+		bookings = []*SpaBooking{}
+	}
+	return c.JSON(bookings)
+}
+
+func (h *Handler) Get(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+	id := c.Params("id")
+	b, err := h.service.GetByID(tenantID, id)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": true, "message": "Booking not found"})
+	}
+	return c.JSON(b)
+}
+
+func (h *Handler) UpdateStatus(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+	id := c.Params("id")
+
+	var req struct {
+		Status string `json:"status"`
+	}
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": "Invalid request body"})
+	}
+
+	validStatuses := map[string]bool{
+		"booked": true, "confirmed": true, "arrived": true,
+		"in_service": true, "completed": true, "paid": true, "cancelled": true, "no_show": true,
+	}
+	if !validStatuses[req.Status] {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": "Invalid status"})
+	}
+
+	if err := h.service.UpdateStatus(tenantID, id, req.Status); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to update status: " + err.Error()})
+	}
+	return c.JSON(fiber.Map{"success": true})
+}
+
+func (h *Handler) Update(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+	id := c.Params("id")
+
+	b, err := h.service.GetByID(tenantID, id)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": true, "message": "Booking not found"})
+	}
+
+	var req CreateBookingRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": "Invalid request body"})
+	}
+
+	if req.CustomerName != "" {
+		b.CustomerName = req.CustomerName
+	}
+	b.CustomerPhone = req.CustomerPhone
+	if req.ServiceID != "" {
+		b.ServiceID = req.ServiceID
+	}
+	if req.TherapistID != "" {
+		b.TherapistID = req.TherapistID
+	}
+	if req.RoomID != "" {
+		b.RoomID = req.RoomID
+	}
+	if req.Date != "" {
+		b.BookingDate = req.Date
+	}
+	if req.StartTime != "" {
+		if st, err := time.Parse(time.RFC3339, req.StartTime); err == nil {
+			b.StartTime = st
+		}
+	}
+	if req.EndTime != "" {
+		if et, err := time.Parse(time.RFC3339, req.EndTime); err == nil {
+			b.EndTime = et
+		}
+	}
+	b.Notes = req.Notes
+
+	if err := h.service.Update(b); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to update booking: " + err.Error()})
+	}
+	return c.JSON(b)
+}
+
+func (h *Handler) Delete(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+	id := c.Params("id")
+	if err := h.service.Delete(tenantID, id); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to delete booking: " + err.Error()})
+	}
+	return c.Status(fiber.StatusNoContent).Send(nil)
+}
+
+func (h *Handler) GetTodayStats(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+	total, completed, waiting, err := h.service.GetTodayStats(tenantID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to get stats: " + err.Error()})
+	}
+	return c.JSON(fiber.Map{"total": total, "completed": completed, "waiting": waiting})
+}
