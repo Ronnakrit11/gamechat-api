@@ -1,0 +1,196 @@
+package patient
+
+import (
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/ronnakrit/chat-api/internal/http/middleware"
+)
+
+type Handler struct {
+	service *Service
+}
+
+func NewHandler(service *Service) *Handler {
+	return &Handler{service: service}
+}
+
+type CreatePatientRequest struct {
+	FirstName       string `json:"firstName"`
+	LastName        string `json:"lastName"`
+	IDCard          string `json:"idCard"`
+	DateOfBirth     string `json:"dateOfBirth"`
+	Gender          string `json:"gender"`
+	BloodType       string `json:"bloodType"`
+	Address         string `json:"address"`
+	Phone           string `json:"phone"`
+	Email           string `json:"email"`
+	Allergies       string `json:"allergies"`
+	ChronicDiseases string `json:"chronicDiseases"`
+	Notes           string `json:"notes"`
+}
+
+func (h *Handler) Create(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+
+	var req CreatePatientRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": "Invalid request body"})
+	}
+
+	if req.FirstName == "" || req.LastName == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": "First name and last name are required"})
+	}
+
+	p := &Patient{
+		TenantID:        tenantID,
+		FirstName:       req.FirstName,
+		LastName:        req.LastName,
+		IDCard:          req.IDCard,
+		Gender:          req.Gender,
+		BloodType:       req.BloodType,
+		Address:         req.Address,
+		Phone:           req.Phone,
+		Email:           req.Email,
+		Allergies:       req.Allergies,
+		ChronicDiseases: req.ChronicDiseases,
+		Notes:           req.Notes,
+	}
+
+	if req.DateOfBirth != "" {
+		dob, err := time.Parse("2006-01-02", req.DateOfBirth)
+		if err == nil {
+			p.DateOfBirth = &dob
+		}
+	}
+
+	if err := h.service.Create(p); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to create patient: " + err.Error()})
+	}
+
+	return c.Status(fiber.StatusCreated).JSON(p)
+}
+
+func (h *Handler) List(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+	search := c.Query("search")
+
+	var patients []*Patient
+	var err error
+
+	if search != "" {
+		patients, err = h.service.Search(tenantID, search)
+	} else {
+		patients, err = h.service.List(tenantID)
+	}
+
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to fetch patients: " + err.Error()})
+	}
+
+	if patients == nil {
+		patients = []*Patient{}
+	}
+
+	return c.JSON(patients)
+}
+
+func (h *Handler) Get(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+	id := c.Params("id")
+
+	p, err := h.service.GetByID(tenantID, id)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": true, "message": "Patient not found"})
+	}
+
+	return c.JSON(p)
+}
+
+func (h *Handler) Update(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+	id := c.Params("id")
+
+	p, err := h.service.GetByID(tenantID, id)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": true, "message": "Patient not found"})
+	}
+
+	var req CreatePatientRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": "Invalid request body"})
+	}
+
+	if req.FirstName != "" {
+		p.FirstName = req.FirstName
+	}
+	if req.LastName != "" {
+		p.LastName = req.LastName
+	}
+	p.IDCard = req.IDCard
+	p.Gender = req.Gender
+	p.BloodType = req.BloodType
+	p.Address = req.Address
+	p.Phone = req.Phone
+	p.Email = req.Email
+	p.Allergies = req.Allergies
+	p.ChronicDiseases = req.ChronicDiseases
+	p.Notes = req.Notes
+
+	if req.DateOfBirth != "" {
+		dob, err := time.Parse("2006-01-02", req.DateOfBirth)
+		if err == nil {
+			p.DateOfBirth = &dob
+		}
+	}
+
+	if err := h.service.Update(p); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to update patient: " + err.Error()})
+	}
+
+	return c.JSON(p)
+}
+
+func (h *Handler) Delete(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+	id := c.Params("id")
+
+	if err := h.service.Delete(tenantID, id); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to delete patient: " + err.Error()})
+	}
+
+	return c.Status(fiber.StatusNoContent).Send(nil)
+}
+
+func (h *Handler) LinkConversation(c *fiber.Ctx) error {
+	patientID := c.Params("id")
+	conversationID := c.Params("conversationId")
+
+	if err := h.service.LinkConversation(patientID, conversationID); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to link conversation: " + err.Error()})
+	}
+
+	return c.JSON(fiber.Map{"success": true})
+}
+
+func (h *Handler) UnlinkConversation(c *fiber.Ctx) error {
+	patientID := c.Params("id")
+	conversationID := c.Params("conversationId")
+
+	if err := h.service.UnlinkConversation(patientID, conversationID); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to unlink conversation: " + err.Error()})
+	}
+
+	return c.JSON(fiber.Map{"success": true})
+}
+
+func (h *Handler) GetByConversation(c *fiber.Ctx) error {
+	conversationID := c.Params("id")
+
+	p, err := h.service.GetByConversation(conversationID)
+	if err != nil {
+		return c.JSON(nil)
+	}
+
+	return c.JSON(p)
+}

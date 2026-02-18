@@ -624,3 +624,183 @@ CREATE TABLE IF NOT EXISTS bookings (
 CREATE INDEX IF NOT EXISTS idx_bookings_tenant ON bookings(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_bookings_start ON bookings(start_time);
 CREATE INDEX IF NOT EXISTS idx_bookings_conversation ON bookings(conversation_id);
+
+-- =============================================
+-- Clinic Module Tables
+-- =============================================
+
+-- Doctors table
+CREATE TABLE IF NOT EXISTS doctors (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    name VARCHAR(255) NOT NULL,
+    license_number VARCHAR(100) DEFAULT '',
+    specialty VARCHAR(255) DEFAULT '',
+    phone VARCHAR(50) DEFAULT '',
+    email VARCHAR(255) DEFAULT '',
+    avatar_url TEXT DEFAULT '',
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_doctors_tenant ON doctors(tenant_id);
+
+-- Patients table
+CREATE TABLE IF NOT EXISTS patients (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    first_name VARCHAR(255) NOT NULL,
+    last_name VARCHAR(255) NOT NULL,
+    id_card VARCHAR(20) DEFAULT '',
+    date_of_birth DATE,
+    gender VARCHAR(10) DEFAULT '',
+    blood_type VARCHAR(5) DEFAULT '',
+    address TEXT DEFAULT '',
+    phone VARCHAR(50) DEFAULT '',
+    email VARCHAR(255) DEFAULT '',
+    allergies TEXT DEFAULT '',
+    chronic_diseases TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_patients_tenant ON patients(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_patients_name ON patients(tenant_id, first_name, last_name);
+CREATE INDEX IF NOT EXISTS idx_patients_phone ON patients(tenant_id, phone);
+CREATE INDEX IF NOT EXISTS idx_patients_id_card ON patients(tenant_id, id_card);
+
+-- Patient-Conversation link (many-to-many)
+CREATE TABLE IF NOT EXISTS patient_conversations (
+    patient_id UUID NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    PRIMARY KEY(patient_id, conversation_id)
+);
+CREATE INDEX IF NOT EXISTS idx_patient_conversations_conv ON patient_conversations(conversation_id);
+
+-- Clinic services / procedures
+CREATE TABLE IF NOT EXISTS clinic_services (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    name VARCHAR(255) NOT NULL,
+    description TEXT DEFAULT '',
+    category VARCHAR(100) DEFAULT '',
+    price DECIMAL(12,2) NOT NULL DEFAULT 0,
+    duration_minutes INTEGER NOT NULL DEFAULT 30,
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_clinic_services_tenant ON clinic_services(tenant_id);
+
+-- Appointments (extends booking concept)
+CREATE TABLE IF NOT EXISTS appointments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    patient_id UUID REFERENCES patients(id) ON DELETE SET NULL,
+    doctor_id UUID REFERENCES doctors(id) ON DELETE SET NULL,
+    service_id UUID REFERENCES clinic_services(id) ON DELETE SET NULL,
+    conversation_id UUID REFERENCES conversations(id) ON DELETE SET NULL,
+    booking_id UUID REFERENCES bookings(id) ON DELETE SET NULL,
+    appointment_date DATE NOT NULL,
+    start_time TIMESTAMP WITH TIME ZONE NOT NULL,
+    end_time TIMESTAMP WITH TIME ZONE NOT NULL,
+    room VARCHAR(100) DEFAULT '',
+    status VARCHAR(50) DEFAULT 'scheduled',
+    notes TEXT DEFAULT '',
+    is_walkin BOOLEAN DEFAULT false,
+    queue_number INTEGER DEFAULT 0,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_appointments_tenant ON appointments(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_appointments_patient ON appointments(patient_id);
+CREATE INDEX IF NOT EXISTS idx_appointments_doctor ON appointments(doctor_id);
+CREATE INDEX IF NOT EXISTS idx_appointments_date ON appointments(tenant_id, appointment_date);
+CREATE INDEX IF NOT EXISTS idx_appointments_status ON appointments(tenant_id, status);
+
+-- Treatment records
+CREATE TABLE IF NOT EXISTS treatment_records (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    patient_id UUID NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    doctor_id UUID REFERENCES doctors(id) ON DELETE SET NULL,
+    appointment_id UUID REFERENCES appointments(id) ON DELETE SET NULL,
+    chief_complaint TEXT DEFAULT '',
+    present_illness TEXT DEFAULT '',
+    vital_bp VARCHAR(20) DEFAULT '',
+    vital_hr INTEGER DEFAULT 0,
+    vital_temp DECIMAL(4,1) DEFAULT 0,
+    vital_rr INTEGER DEFAULT 0,
+    vital_weight DECIMAL(5,1) DEFAULT 0,
+    vital_height DECIMAL(5,1) DEFAULT 0,
+    diagnosis TEXT DEFAULT '',
+    icd10_code VARCHAR(20) DEFAULT '',
+    treatment_plan TEXT DEFAULT '',
+    procedures_done TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_treatment_records_tenant ON treatment_records(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_treatment_records_patient ON treatment_records(patient_id);
+CREATE INDEX IF NOT EXISTS idx_treatment_records_doctor ON treatment_records(doctor_id);
+CREATE INDEX IF NOT EXISTS idx_treatment_records_created ON treatment_records(created_at DESC);
+
+-- Treatment images (before/after photos)
+CREATE TABLE IF NOT EXISTS treatment_images (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    treatment_record_id UUID NOT NULL REFERENCES treatment_records(id) ON DELETE CASCADE,
+    image_url TEXT NOT NULL,
+    image_type VARCHAR(20) DEFAULT 'other',
+    caption TEXT DEFAULT '',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_treatment_images_record ON treatment_images(treatment_record_id);
+
+-- Medications (drug inventory)
+CREATE TABLE IF NOT EXISTS medications (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    name VARCHAR(255) NOT NULL,
+    generic_name VARCHAR(255) DEFAULT '',
+    unit VARCHAR(50) DEFAULT '',
+    price DECIMAL(12,2) NOT NULL DEFAULT 0,
+    stock INTEGER NOT NULL DEFAULT 0,
+    min_stock INTEGER NOT NULL DEFAULT 10,
+    description TEXT DEFAULT '',
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_medications_tenant ON medications(tenant_id);
+
+-- Prescriptions
+CREATE TABLE IF NOT EXISTS prescriptions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    treatment_record_id UUID NOT NULL REFERENCES treatment_records(id) ON DELETE CASCADE,
+    patient_id UUID NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    doctor_id UUID REFERENCES doctors(id) ON DELETE SET NULL,
+    status VARCHAR(20) DEFAULT 'pending',
+    notes TEXT DEFAULT '',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_prescriptions_tenant ON prescriptions(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_prescriptions_treatment ON prescriptions(treatment_record_id);
+CREATE INDEX IF NOT EXISTS idx_prescriptions_patient ON prescriptions(patient_id);
+
+-- Prescription items
+CREATE TABLE IF NOT EXISTS prescription_items (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    prescription_id UUID NOT NULL REFERENCES prescriptions(id) ON DELETE CASCADE,
+    medication_id UUID NOT NULL REFERENCES medications(id) ON DELETE CASCADE,
+    dosage VARCHAR(255) DEFAULT '',
+    frequency VARCHAR(255) DEFAULT '',
+    duration VARCHAR(100) DEFAULT '',
+    quantity INTEGER NOT NULL DEFAULT 0,
+    notes TEXT DEFAULT '',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_prescription_items_prescription ON prescription_items(prescription_id);

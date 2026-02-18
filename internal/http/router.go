@@ -18,6 +18,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/adminstats"
 	"github.com/ronnakrit/chat-api/internal/modules/aiknowledge"
 	"github.com/ronnakrit/chat-api/internal/modules/aisettings"
+	"github.com/ronnakrit/chat-api/internal/modules/appointment"
 	"github.com/ronnakrit/chat-api/internal/modules/auth"
 	"github.com/ronnakrit/chat-api/internal/modules/booking"
 	"github.com/ronnakrit/chat-api/internal/modules/broadcast"
@@ -29,19 +30,24 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/channel/waha"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/wasender"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/whatsapp"
+	"github.com/ronnakrit/chat-api/internal/modules/clinicservice"
 	"github.com/ronnakrit/chat-api/internal/modules/companyinfo"
+	"github.com/ronnakrit/chat-api/internal/modules/doctor"
 	"github.com/ronnakrit/chat-api/internal/modules/document"
 	"github.com/ronnakrit/chat-api/internal/modules/followup"
 	"github.com/ronnakrit/chat-api/internal/modules/greeting"
 	"github.com/ronnakrit/chat-api/internal/modules/inbox"
 	"github.com/ronnakrit/chat-api/internal/modules/knowledge"
+	"github.com/ronnakrit/chat-api/internal/modules/medication"
 	"github.com/ronnakrit/chat-api/internal/modules/message"
 	pkg "github.com/ronnakrit/chat-api/internal/modules/package"
+	"github.com/ronnakrit/chat-api/internal/modules/patient"
 	"github.com/ronnakrit/chat-api/internal/modules/performance"
 	"github.com/ronnakrit/chat-api/internal/modules/product"
 	"github.com/ronnakrit/chat-api/internal/modules/tag"
 	"github.com/ronnakrit/chat-api/internal/modules/telegramnotify"
 	"github.com/ronnakrit/chat-api/internal/modules/translate"
+	"github.com/ronnakrit/chat-api/internal/modules/treatment"
 	"github.com/ronnakrit/chat-api/internal/modules/upload"
 	"github.com/ronnakrit/chat-api/internal/modules/workshift"
 	"github.com/ronnakrit/chat-api/internal/queue"
@@ -792,6 +798,101 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 			followUpService.ProcessPendingPushes()
 		}
 	}()
+
+	// =============================================
+	// Clinic Module Routes
+	// =============================================
+
+	// Patient routes
+	patientRepo := patient.NewRepository(db)
+	patientService := patient.NewService(patientRepo)
+	patientHandler := patient.NewHandler(patientService)
+
+	patientGroup := api.Group("/patients", middleware.Protected(cfg.JWTSecret))
+	patientGroup.Get("/", patientHandler.List)
+	patientGroup.Post("/", patientHandler.Create)
+	patientGroup.Get("/:id", patientHandler.Get)
+	patientGroup.Put("/:id", patientHandler.Update)
+	patientGroup.Delete("/:id", patientHandler.Delete)
+	patientGroup.Post("/:id/conversations/:conversationId", patientHandler.LinkConversation)
+	patientGroup.Delete("/:id/conversations/:conversationId", patientHandler.UnlinkConversation)
+
+	// Patient lookup by conversation (used in chat panel)
+	inboxGroup.Get("/:id/patient", patientHandler.GetByConversation)
+
+	// Doctor routes
+	doctorRepo := doctor.NewRepository(db)
+	doctorService := doctor.NewService(doctorRepo)
+	doctorHandler := doctor.NewHandler(doctorService)
+
+	doctorGroup := api.Group("/doctors", middleware.Protected(cfg.JWTSecret))
+	doctorGroup.Get("/", doctorHandler.List)
+	doctorGroup.Post("/", doctorHandler.Create)
+	doctorGroup.Get("/:id", doctorHandler.Get)
+	doctorGroup.Put("/:id", doctorHandler.Update)
+	doctorGroup.Delete("/:id", doctorHandler.Delete)
+
+	// Clinic Service routes
+	clinicServiceRepo := clinicservice.NewRepository(db)
+	clinicServiceSvc := clinicservice.NewService(clinicServiceRepo)
+	clinicServiceHandler := clinicservice.NewHandler(clinicServiceSvc)
+
+	clinicServiceGroup := api.Group("/clinic-services", middleware.Protected(cfg.JWTSecret))
+	clinicServiceGroup.Get("/", clinicServiceHandler.List)
+	clinicServiceGroup.Post("/", clinicServiceHandler.Create)
+	clinicServiceGroup.Get("/:id", clinicServiceHandler.Get)
+	clinicServiceGroup.Put("/:id", clinicServiceHandler.Update)
+	clinicServiceGroup.Delete("/:id", clinicServiceHandler.Delete)
+
+	// Appointment routes
+	appointmentRepo := appointment.NewRepository(db)
+	appointmentService := appointment.NewService(appointmentRepo)
+	appointmentHandler := appointment.NewHandler(appointmentService)
+
+	appointmentGroup := api.Group("/appointments", middleware.Protected(cfg.JWTSecret))
+	appointmentGroup.Get("/", appointmentHandler.List)
+	appointmentGroup.Post("/", appointmentHandler.Create)
+	appointmentGroup.Get("/today-stats", appointmentHandler.GetTodayStats)
+	appointmentGroup.Get("/:id", appointmentHandler.Get)
+	appointmentGroup.Put("/:id", appointmentHandler.Update)
+	appointmentGroup.Put("/:id/status", appointmentHandler.UpdateStatus)
+	appointmentGroup.Delete("/:id", appointmentHandler.Delete)
+
+	// Treatment routes
+	treatmentRepo := treatment.NewRepository(db)
+	treatmentService := treatment.NewService(treatmentRepo)
+	treatmentHandler := treatment.NewHandler(treatmentService)
+
+	treatmentGroup := api.Group("/treatments", middleware.Protected(cfg.JWTSecret))
+	treatmentGroup.Get("/", treatmentHandler.ListByPatient)
+	treatmentGroup.Post("/", treatmentHandler.Create)
+	treatmentGroup.Get("/:id", treatmentHandler.Get)
+	treatmentGroup.Put("/:id", treatmentHandler.Update)
+	treatmentGroup.Delete("/:id", treatmentHandler.Delete)
+	treatmentGroup.Get("/:id/images", treatmentHandler.ListImages)
+	treatmentGroup.Post("/:id/images", treatmentHandler.AddImage)
+	treatmentGroup.Delete("/:id/images/:imageId", treatmentHandler.DeleteImage)
+
+	// Medication routes
+	medicationRepo := medication.NewRepository(db)
+	medicationService := medication.NewService(medicationRepo)
+	medicationHandler := medication.NewHandler(medicationService)
+
+	medicationGroup := api.Group("/medications", middleware.Protected(cfg.JWTSecret))
+	medicationGroup.Get("/", medicationHandler.ListMedications)
+	medicationGroup.Post("/", medicationHandler.CreateMedication)
+	medicationGroup.Get("/low-stock", medicationHandler.ListLowStock)
+	medicationGroup.Get("/:id", medicationHandler.GetMedication)
+	medicationGroup.Put("/:id", medicationHandler.UpdateMedication)
+	medicationGroup.Delete("/:id", medicationHandler.DeleteMedication)
+	medicationGroup.Post("/:id/adjust-stock", medicationHandler.AdjustStock)
+
+	// Prescription routes
+	prescriptionGroup := api.Group("/prescriptions", middleware.Protected(cfg.JWTSecret))
+	prescriptionGroup.Get("/", medicationHandler.ListPrescriptionsByPatient)
+	prescriptionGroup.Post("/", medicationHandler.CreatePrescription)
+	prescriptionGroup.Get("/:id", medicationHandler.GetPrescription)
+	prescriptionGroup.Post("/:id/dispense", medicationHandler.DispensePrescription)
 
 	// WebSocket
 	app.Use("/ws", func(c *fiber.Ctx) error {

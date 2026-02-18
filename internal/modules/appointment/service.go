@@ -1,0 +1,45 @@
+package appointment
+
+type Service struct {
+	repo *Repository
+}
+
+func NewService(repo *Repository) *Service {
+	return &Service{repo: repo}
+}
+
+func (s *Service) Create(a *Appointment) error {
+	return s.repo.Create(a)
+}
+
+func (s *Service) GetByID(tenantID, id string) (*Appointment, error) {
+	return s.repo.GetByID(tenantID, id)
+}
+
+func (s *Service) ListByDate(tenantID, date string) ([]*Appointment, error) {
+	return s.repo.ListByDate(tenantID, date)
+}
+
+func (s *Service) ListByPatient(tenantID, patientID string) ([]*Appointment, error) {
+	return s.repo.ListByPatient(tenantID, patientID)
+}
+
+func (s *Service) UpdateStatus(tenantID, id, status string) error {
+	return s.repo.UpdateStatus(tenantID, id, status)
+}
+
+func (s *Service) Update(a *Appointment) error {
+	return s.repo.Update(a)
+}
+
+func (s *Service) Delete(tenantID, id string) error {
+	return s.repo.Delete(tenantID, id)
+}
+
+func (s *Service) GetNextQueueNumber(tenantID, date string) (int, error) {
+	return s.repo.GetNextQueueNumber(tenantID, date)
+}
+
+func (s *Service) GetTodayStats(tenantID string) (total int, completed int, waiting int, err error) {
+	return s.repo.GetTodayStats(tenantID)
+}
