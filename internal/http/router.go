@@ -21,6 +21,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/aisettings"
 	"github.com/ronnakrit/chat-api/internal/modules/appointment"
 	"github.com/ronnakrit/chat-api/internal/modules/auth"
+	"github.com/ronnakrit/chat-api/internal/modules/bankaccount"
 	"github.com/ronnakrit/chat-api/internal/modules/booking"
 	"github.com/ronnakrit/chat-api/internal/modules/broadcast"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/facebook"
@@ -35,6 +36,8 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/companyinfo"
 	"github.com/ronnakrit/chat-api/internal/modules/doctor"
 	"github.com/ronnakrit/chat-api/internal/modules/document"
+	"github.com/ronnakrit/chat-api/internal/modules/finance"
+	"github.com/ronnakrit/chat-api/internal/modules/financecategory"
 	"github.com/ronnakrit/chat-api/internal/modules/followup"
 	"github.com/ronnakrit/chat-api/internal/modules/greeting"
 	"github.com/ronnakrit/chat-api/internal/modules/inbox"
@@ -43,6 +46,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/message"
 	pkg "github.com/ronnakrit/chat-api/internal/modules/package"
 	"github.com/ronnakrit/chat-api/internal/modules/patient"
+	"github.com/ronnakrit/chat-api/internal/modules/payment"
 	"github.com/ronnakrit/chat-api/internal/modules/performance"
 	"github.com/ronnakrit/chat-api/internal/modules/product"
 	"github.com/ronnakrit/chat-api/internal/modules/spabilling"
@@ -874,6 +878,60 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	spaReviewGroup.Get("/", spaReviewHandler.List)
 	spaReviewGroup.Post("/", spaReviewHandler.Create)
 	spaReviewGroup.Get("/stats", spaReviewHandler.GetStats)
+
+	// =============================================
+	// ERP Module Routes (Phase 1: Finance & Payments)
+	// =============================================
+
+	// Finance Category routes
+	finCatRepo := financecategory.NewRepository(db)
+	finCatService := financecategory.NewService(finCatRepo)
+	finCatHandler := financecategory.NewHandler(finCatService)
+
+	finCatGroup := api.Group("/finance-categories", middleware.Protected(cfg.JWTSecret))
+	finCatGroup.Get("/", finCatHandler.List)
+	finCatGroup.Post("/", finCatHandler.Create)
+	finCatGroup.Get("/:id", finCatHandler.Get)
+	finCatGroup.Put("/:id", finCatHandler.Update)
+	finCatGroup.Delete("/:id", finCatHandler.Delete)
+
+	// Bank Account routes
+	bankAccRepo := bankaccount.NewRepository(db)
+	bankAccService := bankaccount.NewService(bankAccRepo)
+	bankAccHandler := bankaccount.NewHandler(bankAccService)
+
+	bankAccGroup := api.Group("/bank-accounts", middleware.Protected(cfg.JWTSecret))
+	bankAccGroup.Get("/", bankAccHandler.List)
+	bankAccGroup.Post("/", bankAccHandler.Create)
+	bankAccGroup.Get("/:id", bankAccHandler.Get)
+	bankAccGroup.Put("/:id", bankAccHandler.Update)
+	bankAccGroup.Delete("/:id", bankAccHandler.Delete)
+
+	// Finance Transaction routes (income & expense)
+	finRepo := finance.NewRepository(db)
+	finService := finance.NewService(finRepo)
+	finHandler := finance.NewHandler(finService)
+
+	finGroup := api.Group("/finance", middleware.Protected(cfg.JWTSecret))
+	finGroup.Get("/", finHandler.List)
+	finGroup.Post("/", finHandler.Create)
+	finGroup.Get("/summary", finHandler.GetSummary)
+	finGroup.Get("/dashboard", finHandler.GetDashboard)
+	finGroup.Get("/:id", finHandler.Get)
+	finGroup.Put("/:id", finHandler.Update)
+	finGroup.Delete("/:id", finHandler.Delete)
+
+	// Payment routes
+	paymentRepo := payment.NewRepository(db)
+	paymentService := payment.NewService(paymentRepo)
+	paymentHandler := payment.NewHandler(paymentService)
+
+	paymentGroup := api.Group("/payments", middleware.Protected(cfg.JWTSecret))
+	paymentGroup.Get("/", paymentHandler.List)
+	paymentGroup.Post("/", paymentHandler.Create)
+	paymentGroup.Get("/settlement", paymentHandler.GetDailySettlement)
+	paymentGroup.Post("/settlement/close", paymentHandler.CloseSettlement)
+	paymentGroup.Get("/:id", paymentHandler.Get)
 
 	// WebSocket
 	app.Use("/ws", func(c *fiber.Ctx) error {
