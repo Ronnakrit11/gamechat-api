@@ -170,7 +170,15 @@ func (h *Handler) CreatePackage(c *fiber.Ctx) error {
 
 func (h *Handler) ListPackages(c *fiber.Ctx) error {
 	tenantID := middleware.GetTenantID(c)
-	packages, err := h.service.ListPackages(tenantID)
+	conversationID := c.Query("conversationId")
+
+	var packages []*MemberPackage
+	var err error
+	if conversationID != "" {
+		packages, err = h.service.ListPackagesByConversation(tenantID, conversationID)
+	} else {
+		packages, err = h.service.ListPackages(tenantID)
+	}
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to fetch packages: " + err.Error()})
 	}

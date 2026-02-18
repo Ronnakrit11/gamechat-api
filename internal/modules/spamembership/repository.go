@@ -139,6 +139,46 @@ func (r *Repository) ListPackages(tenantID string) ([]*MemberPackage, error) {
 	return packages, nil
 }
 
+func (r *Repository) ListPackagesByConversation(tenantID, conversationID string) ([]*MemberPackage, error) {
+	query := `
+		SELECT p.id, p.tenant_id, p.customer_name, COALESCE(p.customer_phone,''),
+			COALESCE(p.conversation_id::text,''), COALESCE(p.membership_id::text,''),
+			p.package_name, COALESCE(p.package_type,'credits'),
+			p.total_credits, p.used_credits, p.remaining_credits,
+			p.total_sessions, p.used_sessions, p.remaining_sessions,
+			p.price, p.expires_at, p.status,
+			COALESCE(m.name,''),
+			p.created_at, p.updated_at
+		FROM spa_member_packages p
+		LEFT JOIN spa_memberships m ON p.membership_id = m.id
+		WHERE p.tenant_id=$1 AND p.conversation_id=$2::uuid ORDER BY p.created_at DESC
+	`
+	rows, err := r.db.DB.Query(query, tenantID, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var packages []*MemberPackage
+	for rows.Next() {
+		p := &MemberPackage{}
+		if err := rows.Scan(
+			&p.ID, &p.TenantID, &p.CustomerName, &p.CustomerPhone,
+			&p.ConversationID, &p.MembershipID,
+			&p.PackageName, &p.PackageType,
+			&p.TotalCredits, &p.UsedCredits, &p.RemainingCredits,
+			&p.TotalSessions, &p.UsedSessions, &p.RemainingSessions,
+			&p.Price, &p.ExpiresAt, &p.Status,
+			&p.MembershipName,
+			&p.CreatedAt, &p.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		packages = append(packages, p)
+	}
+	return packages, nil
+}
+
 func (r *Repository) GetPackage(tenantID, id string) (*MemberPackage, error) {
 	query := `
 		SELECT p.id, p.tenant_id, p.customer_name, COALESCE(p.customer_phone,''),

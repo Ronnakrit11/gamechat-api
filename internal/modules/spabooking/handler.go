@@ -1,6 +1,7 @@
 package spabooking
 
 import (
+	"log"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -141,6 +142,19 @@ func (h *Handler) UpdateStatus(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"success": true})
 }
 
+type UpdateBookingRequest struct {
+	CustomerName   *string `json:"customerName"`
+	CustomerPhone  *string `json:"customerPhone"`
+	ConversationID *string `json:"conversationId"`
+	ServiceID      *string `json:"serviceId"`
+	TherapistID    *string `json:"therapistId"`
+	RoomID         *string `json:"roomId"`
+	Date           *string `json:"date"`
+	StartTime      *string `json:"startTime"`
+	EndTime        *string `json:"endTime"`
+	Notes          *string `json:"notes"`
+}
+
 func (h *Handler) Update(c *fiber.Ctx) error {
 	tenantID := middleware.GetTenantID(c)
 	id := c.Params("id")
@@ -150,41 +164,41 @@ func (h *Handler) Update(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": true, "message": "Booking not found"})
 	}
 
-	var req CreateBookingRequest
+	var req UpdateBookingRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": "Invalid request body"})
 	}
 
-	if req.CustomerName != "" {
-		b.CustomerName = req.CustomerName
+	if req.CustomerName != nil && *req.CustomerName != "" {
+		b.CustomerName = *req.CustomerName
 	}
-	if req.CustomerPhone != "" {
-		b.CustomerPhone = req.CustomerPhone
+	if req.CustomerPhone != nil {
+		b.CustomerPhone = *req.CustomerPhone
 	}
-	if req.ServiceID != "" {
-		b.ServiceID = req.ServiceID
+	if req.ServiceID != nil {
+		b.ServiceID = *req.ServiceID
 	}
-	if req.TherapistID != "" {
-		b.TherapistID = req.TherapistID
+	if req.TherapistID != nil {
+		b.TherapistID = *req.TherapistID
 	}
-	if req.RoomID != "" {
-		b.RoomID = req.RoomID
+	if req.RoomID != nil {
+		b.RoomID = *req.RoomID
 	}
-	if req.Date != "" {
-		b.BookingDate = req.Date
+	if req.Date != nil && *req.Date != "" {
+		b.BookingDate = *req.Date
 	}
-	if req.StartTime != "" {
-		if st, err := time.Parse(time.RFC3339, req.StartTime); err == nil {
+	if req.StartTime != nil && *req.StartTime != "" {
+		if st, err := time.Parse(time.RFC3339, *req.StartTime); err == nil {
 			b.StartTime = st
 		}
 	}
-	if req.EndTime != "" {
-		if et, err := time.Parse(time.RFC3339, req.EndTime); err == nil {
+	if req.EndTime != nil && *req.EndTime != "" {
+		if et, err := time.Parse(time.RFC3339, *req.EndTime); err == nil {
 			b.EndTime = et
 		}
 	}
-	if req.Notes != "" {
-		b.Notes = req.Notes
+	if req.Notes != nil {
+		b.Notes = *req.Notes
 	}
 
 	if err := h.service.Update(b); err != nil {
@@ -218,12 +232,18 @@ func (h *Handler) GetDashboardStats(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to get dashboard stats: " + err.Error()})
 	}
 
-	popular, _ := h.service.GetPopularServices(tenantID)
+	popular, popErr := h.service.GetPopularServices(tenantID)
+	if popErr != nil {
+		log.Printf("[SpaDashboard] GetPopularServices error: %v", popErr)
+	}
 	if popular == nil {
 		popular = []PopularService{}
 	}
 
-	topTherapists, _ := h.service.GetTopTherapists(tenantID)
+	topTherapists, topErr := h.service.GetTopTherapists(tenantID)
+	if topErr != nil {
+		log.Printf("[SpaDashboard] GetTopTherapists error: %v", topErr)
+	}
 	if topTherapists == nil {
 		topTherapists = []TopTherapist{}
 	}

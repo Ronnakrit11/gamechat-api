@@ -19,6 +19,34 @@ func NewRepository(db *storage.Postgres) *Repository {
 }
 
 func (r *Repository) Create(b *SpaBooking) error {
+	tx, err := r.db.DB.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	// Check therapist availability inside transaction
+	if b.TherapistID != "" {
+		avail, err := r.checkTherapistAvailabilityTx(tx, b.TherapistID, b.StartTime, b.EndTime, "")
+		if err != nil {
+			return fmt.Errorf("failed to check therapist availability: %w", err)
+		}
+		if !avail {
+			return fmt.Errorf("therapist is not available at this time")
+		}
+	}
+
+	// Check room availability inside transaction
+	if b.RoomID != "" {
+		avail, err := r.checkRoomAvailabilityTx(tx, b.RoomID, b.StartTime, b.EndTime, "")
+		if err != nil {
+			return fmt.Errorf("failed to check room availability: %w", err)
+		}
+		if !avail {
+			return fmt.Errorf("room is not available at this time")
+		}
+	}
+
 	b.ID = uuid.New().String()
 	b.CreatedAt = time.Now()
 	b.UpdatedAt = time.Now()
@@ -33,21 +61,47 @@ func (r *Repository) Create(b *SpaBooking) error {
 			CASE WHEN $8='' THEN NULL ELSE $8::uuid END,
 			$9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 	`
-	_, err := r.db.DB.Exec(query,
+	_, err = tx.Exec(query,
 		b.ID, b.TenantID, b.CustomerName, b.CustomerPhone, b.ConversationID, b.ServiceID, b.TherapistID, b.RoomID,
 		b.BookingDate, b.StartTime, b.EndTime, b.Status, b.Notes, b.IsWalkin, b.QueueNumber, b.GoogleEventID,
 		b.CreatedAt, b.UpdatedAt,
 	)
-	return err
+	if err != nil {
+		return fmt.Errorf("failed to insert booking: %w", err)
+	}
+
+	return tx.Commit()
 }
 
-// CreateWithQueueNumber atomically assigns a queue number and creates the booking in a single transaction.
+// CreateWithQueueNumber atomically checks availability, assigns a queue number, and creates the booking in a single transaction.
 func (r *Repository) CreateWithQueueNumber(b *SpaBooking) error {
 	tx, err := r.db.DB.Begin()
 	if err != nil {
 		return fmt.Errorf("failed to begin transaction: %w", err)
 	}
 	defer tx.Rollback()
+
+	// Check therapist availability inside transaction
+	if b.TherapistID != "" {
+		avail, err := r.checkTherapistAvailabilityTx(tx, b.TherapistID, b.StartTime, b.EndTime, "")
+		if err != nil {
+			return fmt.Errorf("failed to check therapist availability: %w", err)
+		}
+		if !avail {
+			return fmt.Errorf("therapist is not available at this time")
+		}
+	}
+
+	// Check room availability inside transaction
+	if b.RoomID != "" {
+		avail, err := r.checkRoomAvailabilityTx(tx, b.RoomID, b.StartTime, b.EndTime, "")
+		if err != nil {
+			return fmt.Errorf("failed to check room availability: %w", err)
+		}
+		if !avail {
+			return fmt.Errorf("room is not available at this time")
+		}
+	}
 
 	// Lock and get next queue number within the transaction
 	var queueNum int
@@ -162,6 +216,34 @@ func (r *Repository) UpdateStatus(tenantID, id, status string) error {
 }
 
 func (r *Repository) Update(b *SpaBooking) error {
+	tx, err := r.db.DB.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	// Check therapist availability inside transaction (exclude current booking)
+	if b.TherapistID != "" {
+		avail, err := r.checkTherapistAvailabilityTx(tx, b.TherapistID, b.StartTime, b.EndTime, b.ID)
+		if err != nil {
+			return fmt.Errorf("failed to check therapist availability: %w", err)
+		}
+		if !avail {
+			return fmt.Errorf("therapist is not available at this time")
+		}
+	}
+
+	// Check room availability inside transaction (exclude current booking)
+	if b.RoomID != "" {
+		avail, err := r.checkRoomAvailabilityTx(tx, b.RoomID, b.StartTime, b.EndTime, b.ID)
+		if err != nil {
+			return fmt.Errorf("failed to check room availability: %w", err)
+		}
+		if !avail {
+			return fmt.Errorf("room is not available at this time")
+		}
+	}
+
 	b.UpdatedAt = time.Now()
 	query := `
 		UPDATE spa_bookings
@@ -172,11 +254,15 @@ func (r *Repository) Update(b *SpaBooking) error {
 			booking_date=$6, start_time=$7, end_time=$8, status=$9, notes=$10, updated_at=$11
 		WHERE id=$12 AND tenant_id=$13
 	`
-	_, err := r.db.DB.Exec(query,
+	_, err = tx.Exec(query,
 		b.CustomerName, b.CustomerPhone, b.ServiceID, b.TherapistID, b.RoomID,
 		b.BookingDate, b.StartTime, b.EndTime, b.Status, b.Notes, b.UpdatedAt, b.ID, b.TenantID,
 	)
-	return err
+	if err != nil {
+		return fmt.Errorf("failed to update booking: %w", err)
+	}
+
+	return tx.Commit()
 }
 
 func (r *Repository) Delete(tenantID, id string) error {
@@ -198,10 +284,22 @@ func (r *Repository) CheckTherapistAvailability(therapistID string, startTime, e
 		SELECT COUNT(*) FROM spa_bookings
 		WHERE therapist_id = $1::uuid AND status NOT IN ('cancelled','completed','paid')
 		  AND start_time < $2 AND end_time > $3
-		  AND ($4 = '' OR id != $4::uuid)
+		  AND (NULLIF($4, '') IS NULL OR id != $4::uuid)
 	`
 	var count int
 	err := r.db.DB.QueryRow(query, therapistID, endTime, startTime, excludeBookingID).Scan(&count)
+	return count == 0, err
+}
+
+func (r *Repository) checkTherapistAvailabilityTx(tx *sql.Tx, therapistID string, startTime, endTime time.Time, excludeBookingID string) (bool, error) {
+	query := `
+		SELECT COUNT(*) FROM spa_bookings
+		WHERE therapist_id = $1::uuid AND status NOT IN ('cancelled','completed','paid')
+		  AND start_time < $2 AND end_time > $3
+		  AND (NULLIF($4, '') IS NULL OR id != $4::uuid)
+	`
+	var count int
+	err := tx.QueryRow(query, therapistID, endTime, startTime, excludeBookingID).Scan(&count)
 	return count == 0, err
 }
 
@@ -210,10 +308,22 @@ func (r *Repository) CheckRoomAvailability(roomID string, startTime, endTime tim
 		SELECT COUNT(*) FROM spa_bookings
 		WHERE room_id = $1::uuid AND status NOT IN ('cancelled','completed','paid')
 		  AND start_time < $2 AND end_time > $3
-		  AND ($4 = '' OR id != $4::uuid)
+		  AND (NULLIF($4, '') IS NULL OR id != $4::uuid)
 	`
 	var count int
 	err := r.db.DB.QueryRow(query, roomID, endTime, startTime, excludeBookingID).Scan(&count)
+	return count == 0, err
+}
+
+func (r *Repository) checkRoomAvailabilityTx(tx *sql.Tx, roomID string, startTime, endTime time.Time, excludeBookingID string) (bool, error) {
+	query := `
+		SELECT COUNT(*) FROM spa_bookings
+		WHERE room_id = $1::uuid AND status NOT IN ('cancelled','completed','paid')
+		  AND start_time < $2 AND end_time > $3
+		  AND (NULLIF($4, '') IS NULL OR id != $4::uuid)
+	`
+	var count int
+	err := tx.QueryRow(query, roomID, endTime, startTime, excludeBookingID).Scan(&count)
 	return count == 0, err
 }
 

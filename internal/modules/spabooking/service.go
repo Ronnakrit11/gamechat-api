@@ -1,7 +1,6 @@
 package spabooking
 
 import (
-	"fmt"
 	"time"
 )
 
@@ -14,54 +13,10 @@ func NewService(repo *Repository) *Service {
 }
 
 func (s *Service) CreateWithQueueNumber(b *SpaBooking) error {
-	// Check therapist availability
-	if b.TherapistID != "" {
-		avail, err := s.repo.CheckTherapistAvailability(b.TherapistID, b.StartTime, b.EndTime, "")
-		if err != nil {
-			return fmt.Errorf("failed to check therapist availability: %w", err)
-		}
-		if !avail {
-			return fmt.Errorf("therapist is not available at this time")
-		}
-	}
-
-	// Check room availability
-	if b.RoomID != "" {
-		avail, err := s.repo.CheckRoomAvailability(b.RoomID, b.StartTime, b.EndTime, "")
-		if err != nil {
-			return fmt.Errorf("failed to check room availability: %w", err)
-		}
-		if !avail {
-			return fmt.Errorf("room is not available at this time")
-		}
-	}
-
 	return s.repo.CreateWithQueueNumber(b)
 }
 
 func (s *Service) Create(b *SpaBooking) error {
-	// Check therapist availability
-	if b.TherapistID != "" {
-		avail, err := s.repo.CheckTherapistAvailability(b.TherapistID, b.StartTime, b.EndTime, "")
-		if err != nil {
-			return fmt.Errorf("failed to check therapist availability: %w", err)
-		}
-		if !avail {
-			return fmt.Errorf("therapist is not available at this time")
-		}
-	}
-
-	// Check room availability
-	if b.RoomID != "" {
-		avail, err := s.repo.CheckRoomAvailability(b.RoomID, b.StartTime, b.EndTime, "")
-		if err != nil {
-			return fmt.Errorf("failed to check room availability: %w", err)
-		}
-		if !avail {
-			return fmt.Errorf("room is not available at this time")
-		}
-	}
-
 	return s.repo.Create(b)
 }
 
@@ -85,28 +40,6 @@ func (s *Service) UpdateStatus(tenantID, id, status string) error {
 }
 
 func (s *Service) Update(b *SpaBooking) error {
-	// Check therapist availability (exclude current booking)
-	if b.TherapistID != "" {
-		avail, err := s.repo.CheckTherapistAvailability(b.TherapistID, b.StartTime, b.EndTime, b.ID)
-		if err != nil {
-			return fmt.Errorf("failed to check therapist availability: %w", err)
-		}
-		if !avail {
-			return fmt.Errorf("therapist is not available at this time")
-		}
-	}
-
-	// Check room availability (exclude current booking)
-	if b.RoomID != "" {
-		avail, err := s.repo.CheckRoomAvailability(b.RoomID, b.StartTime, b.EndTime, b.ID)
-		if err != nil {
-			return fmt.Errorf("failed to check room availability: %w", err)
-		}
-		if !avail {
-			return fmt.Errorf("room is not available at this time")
-		}
-	}
-
 	return s.repo.Update(b)
 }
 
