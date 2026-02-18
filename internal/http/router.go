@@ -5,6 +5,8 @@ import (
 	"io"
 	"log"
 	nethttp "net/http"
+	neturl "net/url"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -88,11 +90,31 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 	})
 
 	// Image proxy (for PDF logo - avoids CORS issues with R2)
-	app.Get("/api/proxy-image", func(c *fiber.Ctx) error {
+	// Protected with auth + domain allowlist to prevent SSRF
+	app.Get("/api/proxy-image", middleware.Protected(cfg.JWTSecret), func(c *fiber.Ctx) error {
 		imageURL := c.Query("url")
 		if imageURL == "" {
 			return c.Status(400).JSON(fiber.Map{"error": "missing url parameter"})
 		}
+
+		// Validate URL scheme and domain to prevent SSRF
+		parsed, parseErr := neturl.Parse(imageURL)
+		if parseErr != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+			return c.Status(400).JSON(fiber.Map{"error": "invalid url"})
+		}
+		host := strings.ToLower(parsed.Hostname())
+		allowedSuffixes := []string{".r2.dev", ".cloudflarestorage.com"}
+		isAllowed := false
+		for _, suffix := range allowedSuffixes {
+			if strings.HasSuffix(host, suffix) {
+				isAllowed = true
+				break
+			}
+		}
+		if !isAllowed {
+			return c.Status(403).JSON(fiber.Map{"error": "url domain not allowed"})
+		}
+
 		resp, err := nethttp.Get(imageURL)
 		if err != nil {
 			return c.Status(502).JSON(fiber.Map{"error": "failed to fetch image"})
@@ -107,7 +129,8 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 		}
 		c.Set("Content-Type", contentType)
 		c.Set("Cache-Control", "public, max-age=86400")
-		body, err := io.ReadAll(resp.Body)
+		// Limit response body to 10MB to prevent memory exhaustion
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 		if err != nil {
 			return c.Status(500).JSON(fiber.Map{"error": "failed to read image"})
 		}

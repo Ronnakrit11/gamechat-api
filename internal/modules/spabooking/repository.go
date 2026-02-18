@@ -1,6 +1,9 @@
 package spabooking
 
 import (
+	"database/sql"
+	"fmt"
+	"log"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,6 +39,51 @@ func (r *Repository) Create(b *SpaBooking) error {
 		b.CreatedAt, b.UpdatedAt,
 	)
 	return err
+}
+
+// CreateWithQueueNumber atomically assigns a queue number and creates the booking in a single transaction.
+func (r *Repository) CreateWithQueueNumber(b *SpaBooking) error {
+	tx, err := r.db.DB.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	// Lock and get next queue number within the transaction
+	var queueNum int
+	err = tx.QueryRow(
+		`SELECT COALESCE(MAX(queue_number), 0) + 1 FROM spa_bookings WHERE tenant_id = $1 AND booking_date = $2 FOR UPDATE`,
+		b.TenantID, b.BookingDate,
+	).Scan(&queueNum)
+	if err != nil {
+		return fmt.Errorf("failed to get queue number: %w", err)
+	}
+	b.QueueNumber = queueNum
+
+	b.ID = uuid.New().String()
+	b.CreatedAt = time.Now()
+	b.UpdatedAt = time.Now()
+
+	query := `
+		INSERT INTO spa_bookings (id, tenant_id, customer_name, customer_phone, conversation_id, service_id, therapist_id, room_id,
+			booking_date, start_time, end_time, status, notes, is_walkin, queue_number, google_event_id, created_at, updated_at)
+		VALUES ($1::uuid, $2::uuid, $3, $4,
+			CASE WHEN $5='' THEN NULL ELSE $5::uuid END,
+			CASE WHEN $6='' THEN NULL ELSE $6::uuid END,
+			CASE WHEN $7='' THEN NULL ELSE $7::uuid END,
+			CASE WHEN $8='' THEN NULL ELSE $8::uuid END,
+			$9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+	`
+	_, err = tx.Exec(query,
+		b.ID, b.TenantID, b.CustomerName, b.CustomerPhone, b.ConversationID, b.ServiceID, b.TherapistID, b.RoomID,
+		b.BookingDate, b.StartTime, b.EndTime, b.Status, b.Notes, b.IsWalkin, b.QueueNumber, b.GoogleEventID,
+		b.CreatedAt, b.UpdatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to insert booking: %w", err)
+	}
+
+	return tx.Commit()
 }
 
 func (r *Repository) scanBooking(scanner interface{ Scan(...interface{}) error }) (*SpaBooking, error) {
@@ -148,7 +196,7 @@ func (r *Repository) GetNextQueueNumber(tenantID, date string) (int, error) {
 func (r *Repository) CheckTherapistAvailability(therapistID string, startTime, endTime time.Time, excludeBookingID string) (bool, error) {
 	query := `
 		SELECT COUNT(*) FROM spa_bookings
-		WHERE therapist_id = $1::uuid AND status NOT IN ('cancelled','completed')
+		WHERE therapist_id = $1::uuid AND status NOT IN ('cancelled','completed','paid')
 		  AND start_time < $2 AND end_time > $3
 		  AND ($4 = '' OR id != $4::uuid)
 	`
@@ -160,7 +208,7 @@ func (r *Repository) CheckTherapistAvailability(therapistID string, startTime, e
 func (r *Repository) CheckRoomAvailability(roomID string, startTime, endTime time.Time, excludeBookingID string) (bool, error) {
 	query := `
 		SELECT COUNT(*) FROM spa_bookings
-		WHERE room_id = $1::uuid AND status NOT IN ('cancelled','completed')
+		WHERE room_id = $1::uuid AND status NOT IN ('cancelled','completed','paid')
 		  AND start_time < $2 AND end_time > $3
 		  AND ($4 = '' OR id != $4::uuid)
 	`
@@ -202,35 +250,45 @@ func (r *Repository) GetDashboardStats(tenantID string) (*DashboardStats, error)
 	today := time.Now().Format("2006-01-02")
 	month := time.Now().Format("2006-01")
 
+	var firstErr error
+	logQueryErr := func(label string, err error) {
+		if err != nil && err != sql.ErrNoRows {
+			log.Printf("[SpaDashboard] %s query error: %v", label, err)
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+
 	// Today bookings
-	r.db.DB.QueryRow(`
+	logQueryErr("TodayBookings", r.db.DB.QueryRow(`
 		SELECT COUNT(*), COUNT(*) FILTER (WHERE status IN ('completed','paid')), COUNT(*) FILTER (WHERE status IN ('booked','confirmed','arrived'))
 		FROM spa_bookings WHERE tenant_id=$1 AND booking_date=$2
-	`, tenantID, today).Scan(&s.TodayBookings, &s.TodayCompleted, &s.TodayWaiting)
+	`, tenantID, today).Scan(&s.TodayBookings, &s.TodayCompleted, &s.TodayWaiting))
 
 	// Today revenue
-	r.db.DB.QueryRow(`
+	logQueryErr("TodayRevenue", r.db.DB.QueryRow(`
 		SELECT COALESCE(SUM(total),0) FROM spa_billing WHERE tenant_id=$1 AND status='paid' AND created_at::date = $2::date
-	`, tenantID, today).Scan(&s.TodayRevenue)
+	`, tenantID, today).Scan(&s.TodayRevenue))
 
 	// Month revenue + bookings
-	r.db.DB.QueryRow(`
+	logQueryErr("MonthRevenue", r.db.DB.QueryRow(`
 		SELECT COALESCE(SUM(total),0) FROM spa_billing WHERE tenant_id=$1 AND status='paid' AND to_char(created_at,'YYYY-MM')=$2
-	`, tenantID, month).Scan(&s.MonthRevenue)
+	`, tenantID, month).Scan(&s.MonthRevenue))
 
-	r.db.DB.QueryRow(`
+	logQueryErr("MonthBookings", r.db.DB.QueryRow(`
 		SELECT COUNT(*) FROM spa_bookings WHERE tenant_id=$1 AND to_char(booking_date::date,'YYYY-MM')=$2
-	`, tenantID, month).Scan(&s.MonthBookings)
+	`, tenantID, month).Scan(&s.MonthBookings))
 
 	// Active counts
-	r.db.DB.QueryRow(`SELECT COUNT(*) FROM therapists WHERE tenant_id=$1 AND is_active=true`, tenantID).Scan(&s.ActiveTherapists)
-	r.db.DB.QueryRow(`SELECT COUNT(*) FROM spa_rooms WHERE tenant_id=$1 AND is_active=true`, tenantID).Scan(&s.ActiveRooms)
-	r.db.DB.QueryRow(`SELECT COUNT(*) FROM spa_member_packages WHERE tenant_id=$1 AND status='active'`, tenantID).Scan(&s.ActivePackages)
+	logQueryErr("ActiveTherapists", r.db.DB.QueryRow(`SELECT COUNT(*) FROM therapists WHERE tenant_id=$1 AND is_active=true`, tenantID).Scan(&s.ActiveTherapists))
+	logQueryErr("ActiveRooms", r.db.DB.QueryRow(`SELECT COUNT(*) FROM spa_rooms WHERE tenant_id=$1 AND is_active=true`, tenantID).Scan(&s.ActiveRooms))
+	logQueryErr("ActivePackages", r.db.DB.QueryRow(`SELECT COUNT(*) FROM spa_member_packages WHERE tenant_id=$1 AND status='active'`, tenantID).Scan(&s.ActivePackages))
 
 	// Reviews
-	r.db.DB.QueryRow(`SELECT COALESCE(AVG(rating),0), COUNT(*) FROM spa_reviews WHERE tenant_id=$1`, tenantID).Scan(&s.AvgRating, &s.TotalReviews)
+	logQueryErr("Reviews", r.db.DB.QueryRow(`SELECT COALESCE(AVG(rating),0), COUNT(*) FROM spa_reviews WHERE tenant_id=$1`, tenantID).Scan(&s.AvgRating, &s.TotalReviews))
 
-	return s, nil
+	return s, firstErr
 }
 
 type PopularService struct {
@@ -242,11 +300,18 @@ type PopularService struct {
 func (r *Repository) GetPopularServices(tenantID string) ([]PopularService, error) {
 	month := time.Now().Format("2006-01")
 	query := `
-		SELECT COALESCE(ss.name,'ไม่ระบุ'), COUNT(*), COALESCE(SUM(ss.price),0)
+		SELECT COALESCE(ss.name,'ไม่ระบุ'), COUNT(*),
+			COALESCE((
+				SELECT SUM(bi.total) FROM spa_billing_items bi
+				JOIN spa_billing sb ON bi.billing_id = sb.id
+				WHERE sb.tenant_id = b.tenant_id AND sb.status = 'paid'
+				  AND to_char(sb.created_at,'YYYY-MM') = $2
+				  AND bi.name = ss.name
+			), 0)
 		FROM spa_bookings b
 		LEFT JOIN spa_services ss ON b.service_id = ss.id
 		WHERE b.tenant_id=$1 AND to_char(b.booking_date::date,'YYYY-MM')=$2 AND b.status NOT IN ('cancelled','no_show')
-		GROUP BY ss.name ORDER BY COUNT(*) DESC LIMIT 5
+		GROUP BY ss.name, b.tenant_id ORDER BY COUNT(*) DESC LIMIT 5
 	`
 	rows, err := r.db.DB.Query(query, tenantID, month)
 	if err != nil {

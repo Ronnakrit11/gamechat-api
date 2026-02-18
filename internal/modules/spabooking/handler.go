@@ -50,11 +50,6 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": "Invalid end time format"})
 	}
 
-	queueNum := 0
-	if req.IsWalkin {
-		queueNum, _ = h.service.GetNextQueueNumber(tenantID, req.Date)
-	}
-
 	b := &SpaBooking{
 		TenantID:       tenantID,
 		CustomerName:   req.CustomerName,
@@ -69,15 +64,18 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 		Status:         "booked",
 		Notes:          req.Notes,
 		IsWalkin:       req.IsWalkin,
-		QueueNumber:    queueNum,
 	}
 
 	if req.IsWalkin {
 		b.Status = "arrived"
-	}
-
-	if err := h.service.Create(b); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": err.Error()})
+		// Use transactional method to atomically assign queue number and create booking
+		if err := h.service.CreateWithQueueNumber(b); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": err.Error()})
+		}
+	} else {
+		if err := h.service.Create(b); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": err.Error()})
+		}
 	}
 	return c.Status(fiber.StatusCreated).JSON(b)
 }
@@ -160,7 +158,9 @@ func (h *Handler) Update(c *fiber.Ctx) error {
 	if req.CustomerName != "" {
 		b.CustomerName = req.CustomerName
 	}
-	b.CustomerPhone = req.CustomerPhone
+	if req.CustomerPhone != "" {
+		b.CustomerPhone = req.CustomerPhone
+	}
 	if req.ServiceID != "" {
 		b.ServiceID = req.ServiceID
 	}
@@ -183,7 +183,9 @@ func (h *Handler) Update(c *fiber.Ctx) error {
 			b.EndTime = et
 		}
 	}
-	b.Notes = req.Notes
+	if req.Notes != "" {
+		b.Notes = req.Notes
+	}
 
 	if err := h.service.Update(b); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to update booking: " + err.Error()})
