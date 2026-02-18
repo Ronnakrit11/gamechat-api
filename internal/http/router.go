@@ -847,12 +847,14 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 	// Appointment routes
 	appointmentRepo := appointment.NewRepository(db)
 	appointmentService := appointment.NewService(appointmentRepo)
-	appointmentHandler := appointment.NewHandler(appointmentService)
+	appointmentStatsService := appointment.NewStatsService(db)
+	appointmentHandler := appointment.NewHandlerWithStats(appointmentService, appointmentStatsService)
 
 	appointmentGroup := api.Group("/appointments", middleware.Protected(cfg.JWTSecret))
 	appointmentGroup.Get("/", appointmentHandler.List)
 	appointmentGroup.Post("/", appointmentHandler.Create)
 	appointmentGroup.Get("/today-stats", appointmentHandler.GetTodayStats)
+	appointmentGroup.Get("/dashboard-stats", appointmentHandler.GetDashboardStats)
 	appointmentGroup.Get("/:id", appointmentHandler.Get)
 	appointmentGroup.Put("/:id", appointmentHandler.Update)
 	appointmentGroup.Put("/:id/status", appointmentHandler.UpdateStatus)
@@ -861,7 +863,8 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 	// Treatment routes
 	treatmentRepo := treatment.NewRepository(db)
 	treatmentService := treatment.NewService(treatmentRepo)
-	treatmentHandler := treatment.NewHandler(treatmentService)
+	billingService := treatment.NewBillingService(db)
+	treatmentHandler := treatment.NewHandlerWithBilling(treatmentService, billingService)
 
 	treatmentGroup := api.Group("/treatments", middleware.Protected(cfg.JWTSecret))
 	treatmentGroup.Get("/", treatmentHandler.ListByPatient)
@@ -872,6 +875,7 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 	treatmentGroup.Get("/:id/images", treatmentHandler.ListImages)
 	treatmentGroup.Post("/:id/images", treatmentHandler.AddImage)
 	treatmentGroup.Delete("/:id/images/:imageId", treatmentHandler.DeleteImage)
+	treatmentGroup.Post("/:id/invoice", treatmentHandler.GenerateInvoice)
 
 	// Medication routes
 	medicationRepo := medication.NewRepository(db)
@@ -893,6 +897,16 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 	prescriptionGroup.Post("/", medicationHandler.CreatePrescription)
 	prescriptionGroup.Get("/:id", medicationHandler.GetPrescription)
 	prescriptionGroup.Post("/:id/dispense", medicationHandler.DispensePrescription)
+
+	// Appointment reminder background worker
+	appointmentReminderService := appointment.NewReminderService(db, lineService, messageRepo, hub)
+	go func() {
+		ticker := time.NewTicker(1 * time.Minute)
+		defer ticker.Stop()
+		for range ticker.C {
+			appointmentReminderService.ProcessReminders()
+		}
+	}()
 
 	// WebSocket
 	app.Use("/ws", func(c *fiber.Ctx) error {

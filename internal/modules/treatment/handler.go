@@ -6,11 +6,16 @@ import (
 )
 
 type Handler struct {
-	service *Service
+	service        *Service
+	billingService *BillingService
 }
 
 func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
+}
+
+func NewHandlerWithBilling(service *Service, billingService *BillingService) *Handler {
+	return &Handler{service: service, billingService: billingService}
 }
 
 type CreateTreatmentRequest struct {
@@ -201,4 +206,29 @@ func (h *Handler) DeleteImage(c *fiber.Ctx) error {
 	}
 
 	return c.Status(fiber.StatusNoContent).Send(nil)
+}
+
+type GenerateInvoiceRequest struct {
+	VatRate float64 `json:"vatRate"`
+}
+
+func (h *Handler) GenerateInvoice(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+	treatmentID := c.Params("id")
+
+	if h.billingService == nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Billing service not configured"})
+	}
+
+	var req GenerateInvoiceRequest
+	if err := c.BodyParser(&req); err != nil {
+		req.VatRate = 7 // default VAT 7%
+	}
+
+	invoice, err := h.billingService.GenerateInvoice(tenantID, treatmentID, req.VatRate)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to generate invoice: " + err.Error()})
+	}
+
+	return c.Status(fiber.StatusCreated).JSON(invoice)
 }

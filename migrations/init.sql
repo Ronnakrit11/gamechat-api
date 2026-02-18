@@ -710,6 +710,7 @@ CREATE TABLE IF NOT EXISTS appointments (
     notes TEXT DEFAULT '',
     is_walkin BOOLEAN DEFAULT false,
     queue_number INTEGER DEFAULT 0,
+    reminder_sent_at TIMESTAMP WITH TIME ZONE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );

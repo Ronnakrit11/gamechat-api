@@ -8,11 +8,16 @@ import (
 )
 
 type Handler struct {
-	service *Service
+	service      *Service
+	statsService *StatsService
 }
 
 func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
+}
+
+func NewHandlerWithStats(service *Service, statsService *StatsService) *Handler {
+	return &Handler{service: service, statsService: statsService}
 }
 
 type CreateAppointmentRequest struct {
@@ -223,4 +228,19 @@ func (h *Handler) GetTodayStats(c *fiber.Ctx) error {
 		"completed": completed,
 		"waiting":   waiting,
 	})
+}
+
+func (h *Handler) GetDashboardStats(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+
+	if h.statsService == nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Stats service not configured"})
+	}
+
+	stats, err := h.statsService.GetDashboardStats(tenantID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to get dashboard stats: " + err.Error()})
+	}
+
+	return c.JSON(stats)
 }
