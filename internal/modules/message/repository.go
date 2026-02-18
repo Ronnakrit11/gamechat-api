@@ -119,3 +119,36 @@ func (r *Repository) UpdateSenderName(messageID, senderName string) error {
 	_, err := r.db.DB.Exec(query, senderName, messageID)
 	return err
 }
+
+func (r *Repository) CreateBotMessage(id, conversationID, content string, createdAt time.Time) (*Message, error) {
+	query := `INSERT INTO messages (id, conversation_id, content, sender, status, created_at) VALUES ($1, $2, $3, 'agent', 'sent', $4)`
+	_, err := r.db.DB.Exec(query, id, conversationID, content, createdAt)
+	if err != nil {
+		return nil, err
+	}
+	return &Message{
+		ID:             id,
+		ConversationID: conversationID,
+		Content:        content,
+		Sender:         "agent",
+		Status:         "sent",
+		Timestamp:      createdAt,
+	}, nil
+}
+
+func (r *Repository) CreateBotImageMessage(id, conversationID, content, imageURL string, createdAt time.Time) (*Message, error) {
+	query := `INSERT INTO messages (id, conversation_id, content, image_url, sender, status, created_at) VALUES ($1, $2, $3, $4, 'agent', 'sent', $5)`
+	_, err := r.db.DB.Exec(query, id, conversationID, content, imageURL, createdAt)
+	if err != nil {
+		return nil, err
+	}
+	return &Message{
+		ID:             id,
+		ConversationID: conversationID,
+		Content:        content,
+		ImageURL:       imageURL,
+		Sender:         "agent",
+		Status:         "sent",
+		Timestamp:      createdAt,
+	}, nil
+}

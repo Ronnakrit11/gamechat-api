@@ -83,11 +83,13 @@ func main() {
 		AllowCredentials: true,
 	}))
 
+	// Create context for lifecycle management of background workers
+	ctx, cancel := context.WithCancel(context.Background())
+
 	// Setup routes and get services for queue processing
-	services := http.SetupRoutes(app, db, rdb, hub, cfg, messageQueue)
+	services := http.SetupRoutes(ctx, app, db, rdb, hub, cfg, messageQueue)
 
 	// Start queue worker if available
-	ctx, cancel := context.WithCancel(context.Background())
 	if queueWorker != nil && services != nil && services.LineService != nil {
 		// Set up incoming message handler
 		queueWorker.SetIncomingHandler(func(ctx context.Context, msg *queue.IncomingMessage) error {

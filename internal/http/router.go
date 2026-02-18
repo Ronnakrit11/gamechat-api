@@ -11,7 +11,6 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/websocket/v2"
-	"github.com/google/uuid"
 	"github.com/gotd/td/tg"
 
 	"github.com/ronnakrit/chat-api/internal/config"
@@ -75,7 +74,7 @@ type RouteServices struct {
 	GreetingService   *greeting.Service
 }
 
-func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *realtime.Hub, cfg *config.Config, messageQueue *queue.MessageQueue) *RouteServices {
+func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *realtime.Hub, cfg *config.Config, messageQueue *queue.MessageQueue) *RouteServices {
 	// Initialize R2 storage
 	r2, err := storage.NewR2Storage()
 	if err != nil {
@@ -464,190 +463,17 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 	// AI toggle per conversation
 	inboxGroup.Put("/:id/ai-bot", aiSettingsHandler.ToggleAI)
 
-	// Generic bot auto-reply function for all platforms (keyword first → AI fallback)
-	botAutoReplyFn := func(conversationID, tenantID, customerMessage string) {
-		botEnabled, _, err := inboxService.GetBotEnabled(conversationID)
-		if err != nil {
-			log.Printf("[Bot] Failed to check bot status: %v", err)
-		}
-
-		aiConvEnabled, _, aiConvErr := aiSettingsService.GetAIAutoReplyEnabled(conversationID)
-		if aiConvErr != nil {
-			log.Printf("[AI Bot] Failed to check AI status: %v", aiConvErr)
-		}
-
-		if !botEnabled && !aiConvEnabled {
-			return
-		}
-
-		conv, err := inboxService.GetByID(tenantID, conversationID)
-		if err != nil {
-			log.Printf("[Bot] Failed to get conversation: %v", err)
-			return
-		}
-
-		var channelType, channelID string
-		switch conv.Platform {
-		case "line":
-			channelType = "line"
-			channelID = conv.LineAccountID
-		case "facebook":
-			channelType = "facebook"
-			channelID = conv.FacebookPageID
-		}
-
-		keywordMatched := false
-
-		// Step 1: Try keyword match (if bot_enabled)
-		if botEnabled {
-			matched, matchErr := knowledgeService.MatchKeywordForChannel(tenantID, customerMessage, channelType, channelID)
-			if matchErr != nil {
-				log.Printf("[Bot] Failed to match keyword: %v", matchErr)
-			}
-			if matched != nil {
-				keywordMatched = true
-				log.Printf("[Bot] Keyword matched: %s for conversation %s", matched.Title, conversationID)
-
-				switch conv.Platform {
-				case "line":
-					if matched.AnswerText != "" {
-						replyMsg, sendErr := lineService.SendReply(conversationID, matched.AnswerText)
-						if sendErr != nil {
-							log.Printf("[Bot] LINE send text failed: %v", sendErr)
-						} else {
-							hub.BroadcastToTenant(tenantID, realtime.Message{
-								Type: "new_message",
-								Payload: map[string]interface{}{
-									"conversationId": conversationID,
-									"message":        replyMsg,
-								},
-							})
-						}
-					}
-					if matched.AnswerImageURL != "" {
-						imgMsg, sendErr := lineService.SendImageReply(conversationID, matched.AnswerImageURL)
-						if sendErr == nil {
-							hub.BroadcastToTenant(tenantID, realtime.Message{
-								Type: "new_message",
-								Payload: map[string]interface{}{
-									"conversationId": conversationID,
-									"message":        imgMsg,
-								},
-							})
-						}
-					}
-				case "facebook":
-					if matched.AnswerText != "" {
-						if sendErr := facebookService.SendMessage(conversationID, matched.AnswerText); sendErr != nil {
-							log.Printf("[Bot] Facebook send text failed: %v", sendErr)
-						} else {
-							botMsgID := uuid.New().String()
-							now := time.Now()
-							_, dbErr := db.DB.Exec(
-								`INSERT INTO messages (id, conversation_id, content, sender, status, created_at) VALUES ($1, $2, $3, 'agent', 'sent', $4)`,
-								botMsgID, conversationID, matched.AnswerText, now,
-							)
-							if dbErr == nil {
-								hub.BroadcastToTenant(tenantID, realtime.Message{
-									Type: "new_message",
-									Payload: map[string]interface{}{
-										"conversationId": conversationID,
-										"message": map[string]interface{}{
-											"id":        botMsgID,
-											"content":   matched.AnswerText,
-											"sender":    "agent",
-											"status":    "sent",
-											"timestamp": now,
-										},
-									},
-								})
-							}
-						}
-					}
-					if matched.AnswerImageURL != "" {
-						if sendErr := facebookService.SendImageMessage(conversationID, matched.AnswerImageURL, ""); sendErr != nil {
-							log.Printf("[Bot] Facebook send image failed: %v", sendErr)
-						} else {
-							imgMsgID := uuid.New().String()
-							imgNow := time.Now()
-							_, imgDbErr := db.DB.Exec(
-								`INSERT INTO messages (id, conversation_id, content, image_url, sender, status, created_at) VALUES ($1, $2, $3, $4, 'agent', 'sent', $5)`,
-								imgMsgID, conversationID, "[Image]", matched.AnswerImageURL, imgNow,
-							)
-							if imgDbErr == nil {
-								hub.BroadcastToTenant(tenantID, realtime.Message{
-									Type: "new_message",
-									Payload: map[string]interface{}{
-										"conversationId": conversationID,
-										"message": map[string]interface{}{
-											"id":        imgMsgID,
-											"content":   "[Image]",
-											"imageUrl":  matched.AnswerImageURL,
-											"sender":    "agent",
-											"status":    "sent",
-											"timestamp": imgNow,
-										},
-									},
-								})
-							}
-						}
-					}
-				}
-			}
-		}
-
-		// Step 2: If keyword didn't match, try AI auto-reply fallback
-		if !keywordMatched && aiConvEnabled && aiReplyService != nil {
-			log.Printf("[AI Bot] No keyword match, trying AI for conversation %s (channel: %s/%s)", conversationID, channelType, channelID)
-			reply, aiErr := aiReplyService.GenerateReply(context.Background(), tenantID, channelType, channelID, customerMessage)
-			if aiErr != nil {
-				log.Printf("[AI Bot] Failed to generate reply: %v", aiErr)
-				return
-			}
-			if reply == "" {
-				return
-			}
-			log.Printf("[AI Bot] Sending AI reply for conversation %s", conversationID)
-
-			switch conv.Platform {
-			case "line":
-				replyMsg, sendErr := lineService.SendReply(conversationID, reply)
-				if sendErr == nil {
-					hub.BroadcastToTenant(tenantID, realtime.Message{
-						Type: "new_message",
-						Payload: map[string]interface{}{
-							"conversationId": conversationID,
-							"message":        replyMsg,
-						},
-					})
-				}
-			case "facebook":
-				if sendErr := facebookService.SendMessage(conversationID, reply); sendErr == nil {
-					botMsgID := uuid.New().String()
-					now := time.Now()
-					_, dbErr := db.DB.Exec(
-						`INSERT INTO messages (id, conversation_id, content, sender, status, created_at) VALUES ($1, $2, $3, 'agent', 'sent', $4)`,
-						botMsgID, conversationID, reply, now,
-					)
-					if dbErr == nil {
-						hub.BroadcastToTenant(tenantID, realtime.Message{
-							Type: "new_message",
-							Payload: map[string]interface{}{
-								"conversationId": conversationID,
-								"message": map[string]interface{}{
-									"id":        botMsgID,
-									"content":   reply,
-									"sender":    "agent",
-									"status":    "sent",
-									"timestamp": now,
-								},
-							},
-						})
-					}
-				}
-			}
-		}
-	}
+	// Bot auto-reply function for all platforms (keyword first → AI fallback)
+	botAutoReplyFn := NewBotAutoReplyFunc(&BotAutoReplyDeps{
+		InboxService:      inboxService,
+		KnowledgeService:  knowledgeService,
+		AIReplyService:    aiReplyService,
+		AISettingsService: aiSettingsService,
+		LineService:       lineService,
+		FacebookService:   facebookService,
+		MessageRepo:       messageRepo,
+		Hub:               hub,
+	})
 
 	lineWebhook.SetBotAutoReply(botAutoReplyFn)
 	facebookWebhook.SetBotAutoReply(botAutoReplyFn)
@@ -825,8 +651,14 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 	go func() {
 		ticker := time.NewTicker(1 * time.Minute)
 		defer ticker.Stop()
-		for range ticker.C {
-			followUpService.ProcessPendingPushes()
+		for {
+			select {
+			case <-ctx.Done():
+				log.Println("Follow-up worker stopped")
+				return
+			case <-ticker.C:
+				followUpService.ProcessPendingPushes()
+			}
 		}
 	}()
 
@@ -934,8 +766,14 @@ func SetupRoutes(app *fiber.App, db *storage.Postgres, rdb *storage.Redis, hub *
 	go func() {
 		ticker := time.NewTicker(1 * time.Minute)
 		defer ticker.Stop()
-		for range ticker.C {
-			appointmentReminderService.ProcessReminders()
+		for {
+			select {
+			case <-ctx.Done():
+				log.Println("Appointment reminder worker stopped")
+				return
+			case <-ticker.C:
+				appointmentReminderService.ProcessReminders()
+			}
 		}
 	}()
 
