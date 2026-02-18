@@ -41,6 +41,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/followup"
 	"github.com/ronnakrit/chat-api/internal/modules/greeting"
 	"github.com/ronnakrit/chat-api/internal/modules/inbox"
+	"github.com/ronnakrit/chat-api/internal/modules/inventory"
 	"github.com/ronnakrit/chat-api/internal/modules/knowledge"
 	"github.com/ronnakrit/chat-api/internal/modules/medication"
 	"github.com/ronnakrit/chat-api/internal/modules/message"
@@ -55,6 +56,8 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/spareview"
 	"github.com/ronnakrit/chat-api/internal/modules/sparoom"
 	"github.com/ronnakrit/chat-api/internal/modules/spaservice"
+	"github.com/ronnakrit/chat-api/internal/modules/stockcount"
+	"github.com/ronnakrit/chat-api/internal/modules/stockmovement"
 	"github.com/ronnakrit/chat-api/internal/modules/tag"
 	"github.com/ronnakrit/chat-api/internal/modules/telegramnotify"
 	"github.com/ronnakrit/chat-api/internal/modules/therapist"
@@ -932,6 +935,52 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	paymentGroup.Get("/settlement", paymentHandler.GetDailySettlement)
 	paymentGroup.Post("/settlement/close", paymentHandler.CloseSettlement)
 	paymentGroup.Get("/:id", paymentHandler.Get)
+
+	// =============================================
+	// ERP Module Routes (Phase 2: Inventory & Stock)
+	// =============================================
+
+	// Inventory Category routes
+	invRepo := inventory.NewRepository(db)
+	invService := inventory.NewService(invRepo)
+	invHandler := inventory.NewHandler(invService)
+
+	invCatGroup := api.Group("/inventory-categories", middleware.Protected(cfg.JWTSecret))
+	invCatGroup.Get("/", invHandler.ListCategories)
+	invCatGroup.Post("/", invHandler.CreateCategory)
+	invCatGroup.Get("/:id", invHandler.GetCategory)
+	invCatGroup.Put("/:id", invHandler.UpdateCategory)
+	invCatGroup.Delete("/:id", invHandler.DeleteCategory)
+
+	// Inventory Item routes
+	invItemGroup := api.Group("/inventory", middleware.Protected(cfg.JWTSecret))
+	invItemGroup.Get("/", invHandler.ListItems)
+	invItemGroup.Post("/", invHandler.CreateItem)
+	invItemGroup.Get("/dashboard", invHandler.GetDashboard)
+	invItemGroup.Get("/:id", invHandler.GetItem)
+	invItemGroup.Put("/:id", invHandler.UpdateItem)
+	invItemGroup.Delete("/:id", invHandler.DeleteItem)
+
+	// Stock Movement routes
+	smRepo := stockmovement.NewRepository(db)
+	smService := stockmovement.NewService(smRepo)
+	smHandler := stockmovement.NewHandler(smService)
+
+	smGroup := api.Group("/stock-movements", middleware.Protected(cfg.JWTSecret))
+	smGroup.Get("/", smHandler.List)
+	smGroup.Post("/", smHandler.Create)
+	smGroup.Get("/:id", smHandler.Get)
+
+	// Stock Count routes
+	scRepo := stockcount.NewRepository(db)
+	scService := stockcount.NewService(scRepo)
+	scHandler := stockcount.NewHandler(scService)
+
+	scGroup := api.Group("/stock-counts", middleware.Protected(cfg.JWTSecret))
+	scGroup.Get("/", scHandler.List)
+	scGroup.Post("/", scHandler.Create)
+	scGroup.Get("/:id", scHandler.Get)
+	scGroup.Post("/:id/complete", scHandler.Complete)
 
 	// WebSocket
 	app.Use("/ws", func(c *fiber.Ctx) error {
