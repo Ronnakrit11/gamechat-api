@@ -9,6 +9,8 @@ type ClinicService struct {
 	Description     string    `json:"description"`
 	Category        string    `json:"category"`
 	Price           float64   `json:"price"`
+	DoctorFee       float64   `json:"doctorFee"`
+	DoctorFeeType   string    `json:"doctorFeeType"`
 	DurationMinutes int       `json:"durationMinutes"`
 	IsActive        bool      `json:"isActive"`
 	CreatedAt       time.Time `json:"createdAt"`

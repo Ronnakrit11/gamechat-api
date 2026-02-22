@@ -18,6 +18,8 @@ type CreateClinicServiceRequest struct {
 	Description     string  `json:"description"`
 	Category        string  `json:"category"`
 	Price           float64 `json:"price"`
+	DoctorFee       float64 `json:"doctorFee"`
+	DoctorFeeType   string  `json:"doctorFeeType"`
 	DurationMinutes int     `json:"durationMinutes"`
 	IsActive        bool    `json:"isActive"`
 }
@@ -40,6 +42,8 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 		Description:     req.Description,
 		Category:        req.Category,
 		Price:           req.Price,
+		DoctorFee:       req.DoctorFee,
+		DoctorFeeType:   req.DoctorFeeType,
 		DurationMinutes: req.DurationMinutes,
 		IsActive:        req.IsActive,
 	}
@@ -102,6 +106,8 @@ func (h *Handler) Update(c *fiber.Ctx) error {
 	cs.Description = req.Description
 	cs.Category = req.Category
 	cs.Price = req.Price
+	cs.DoctorFee = req.DoctorFee
+	cs.DoctorFeeType = req.DoctorFeeType
 	cs.DurationMinutes = req.DurationMinutes
 	cs.IsActive = req.IsActive
 

@@ -34,6 +34,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/channel/whatsapp"
 	"github.com/ronnakrit/chat-api/internal/modules/clinicservice"
 	"github.com/ronnakrit/chat-api/internal/modules/companyinfo"
+	"github.com/ronnakrit/chat-api/internal/modules/coursebundle"
 	"github.com/ronnakrit/chat-api/internal/modules/customer"
 	"github.com/ronnakrit/chat-api/internal/modules/doctor"
 	"github.com/ronnakrit/chat-api/internal/modules/document"
@@ -1031,6 +1032,33 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	loyaltyGroup.Post("/earn", loyaltyHandler.EarnPoints)
 	loyaltyGroup.Post("/redeem", loyaltyHandler.RedeemPoints)
 	loyaltyGroup.Post("/adjust", loyaltyHandler.AdjustPoints)
+
+	// =============================================
+	// Course Bundle & Doctor Fee Routes
+	// =============================================
+
+	cbRepo := coursebundle.NewRepository(db)
+	cbService := coursebundle.NewService(cbRepo)
+	cbHandler := coursebundle.NewHandler(cbService)
+
+	bundleGroup := api.Group("/course-bundles", middleware.Protected(cfg.JWTSecret))
+	bundleGroup.Get("/", cbHandler.ListBundles)
+	bundleGroup.Post("/", cbHandler.CreateBundle)
+	bundleGroup.Get("/:id", cbHandler.GetBundle)
+	bundleGroup.Put("/:id", cbHandler.UpdateBundle)
+	bundleGroup.Delete("/:id", cbHandler.DeleteBundle)
+
+	purchaseGroup := api.Group("/course-purchases", middleware.Protected(cfg.JWTSecret))
+	purchaseGroup.Get("/", cbHandler.ListPurchases)
+	purchaseGroup.Post("/", cbHandler.CreatePurchase)
+	purchaseGroup.Get("/:id", cbHandler.GetPurchase)
+	purchaseGroup.Post("/:id/use", cbHandler.UseCourse)
+
+	usageGroup := api.Group("/course-usage-logs", middleware.Protected(cfg.JWTSecret))
+	usageGroup.Get("/", cbHandler.ListUsageLogs)
+
+	feeGroup := api.Group("/doctor-fees", middleware.Protected(cfg.JWTSecret))
+	feeGroup.Get("/summary", cbHandler.GetDoctorFeeSummary)
 
 	// WebSocket
 	app.Use("/ws", func(c *fiber.Ctx) error {
