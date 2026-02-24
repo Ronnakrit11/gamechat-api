@@ -356,6 +356,21 @@ func (c *Client) ShowLoadingAnimation(chatID string, loadingSeconds int) error {
 	return c.doRequest("POST", "/chat/loading/start", req)
 }
 
+// PushFlexMessage sends a Flex Message to a user
+func (c *Client) PushFlexMessage(to, altText string, contents map[string]interface{}) error {
+	body := map[string]interface{}{
+		"to": to,
+		"messages": []interface{}{
+			map[string]interface{}{
+				"type":     "flex",
+				"altText":  altText,
+				"contents": contents,
+			},
+		},
+	}
+	return c.doRequest("POST", "/message/push", body)
+}
+
 func (c *Client) doRequest(method, path string, body interface{}) error {
 	jsonBody, err := json.Marshal(body)
 	if err != nil {

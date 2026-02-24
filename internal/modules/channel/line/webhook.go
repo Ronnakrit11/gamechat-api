@@ -19,12 +19,16 @@ import (
 // BotAutoReplyFunc is a callback for bot auto-reply logic, injected from outside to avoid circular imports
 type BotAutoReplyFunc func(conversationID, tenantID, customerMessage string)
 
+// AppointmentActionFunc handles appointment confirm/reject from LINE message text
+type AppointmentActionFunc func(tenantID, appointmentID, action string) error
+
 type WebhookHandler struct {
-	service      *Service
-	hub          *realtime.Hub
-	messageQueue *queue.MessageQueue
-	r2           *storage.R2Storage
-	botAutoReply BotAutoReplyFunc
+	service           *Service
+	hub               *realtime.Hub
+	messageQueue      *queue.MessageQueue
+	r2                *storage.R2Storage
+	botAutoReply      BotAutoReplyFunc
+	appointmentAction AppointmentActionFunc
 }
 
 func NewWebhookHandler(service *Service, hub *realtime.Hub, messageQueue *queue.MessageQueue, r2 *storage.R2Storage) *WebhookHandler {
@@ -38,6 +42,10 @@ func NewWebhookHandler(service *Service, hub *realtime.Hub, messageQueue *queue.
 
 func (h *WebhookHandler) SetBotAutoReply(fn BotAutoReplyFunc) {
 	h.botAutoReply = fn
+}
+
+func (h *WebhookHandler) SetAppointmentAction(fn AppointmentActionFunc) {
+	h.appointmentAction = fn
 }
 
 type WebhookEvent struct {
@@ -117,6 +125,13 @@ func (h *WebhookHandler) verifySignature(body []byte, signature, channelSecret s
 func (h *WebhookHandler) processEvent(account *LineAccount, event *WebhookEvent) error {
 	switch event.Type {
 	case "message":
+		// Check if this is an appointment confirm/reject action
+		if event.Message != nil && event.Message.Type == "text" && h.appointmentAction != nil {
+			text := event.Message.Text
+			if handled := h.handleAppointmentAction(account, event, text); handled {
+				return nil
+			}
+		}
 		return h.handleMessageEvent(account, event)
 	case "follow":
 		log.Printf("User followed: %s", event.Source.UserID)
@@ -124,6 +139,43 @@ func (h *WebhookHandler) processEvent(account *LineAccount, event *WebhookEvent)
 		log.Printf("User unfollowed: %s", event.Source.UserID)
 	}
 	return nil
+}
+
+func (h *WebhookHandler) handleAppointmentAction(account *LineAccount, event *WebhookEvent, text string) bool {
+	var appointmentID, action string
+
+	if len(text) > 16 && text[:16] == "ยืนยันนัดหมาย:" {
+		appointmentID = text[16:]
+		action = "confirmed"
+	} else if len(text) > 17 && text[:17] == "ปฏิเสธนัดหมาย:" {
+		appointmentID = text[17:]
+		action = "cancelled"
+	} else {
+		return false
+	}
+
+	if appointmentID == "" {
+		return false
+	}
+
+	if err := h.appointmentAction(account.TenantID, appointmentID, action); err != nil {
+		log.Printf("[Appointment] Failed to handle action %s for %s: %v", action, appointmentID, err)
+	}
+
+	// Send confirmation reply to patient
+	client := NewClient(account.AccessToken)
+	var replyText string
+	if action == "confirmed" {
+		replyText = "✅ ยืนยันนัดหมายเรียบร้อยแล้ว ขอบคุณค่ะ"
+	} else {
+		replyText = "❌ รับทราบค่ะ ได้ยกเลิกนัดหมายให้แล้ว"
+	}
+	if err := client.ReplyMessage(event.ReplyToken, replyText); err != nil {
+		client.PushMessage(event.Source.UserID, replyText)
+	}
+
+	log.Printf("[Appointment] Patient %s -> %s appointment %s", event.Source.UserID, action, appointmentID)
+	return true
 }
 
 func (h *WebhookHandler) handleMessageEvent(account *LineAccount, event *WebhookEvent) error {

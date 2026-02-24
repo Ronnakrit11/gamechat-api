@@ -1,15 +1,31 @@
 package appointment
 
 type Service struct {
-	repo *Repository
+	repo      *Repository
+	notifySvc *NotificationService
 }
 
 func NewService(repo *Repository) *Service {
 	return &Service{repo: repo}
 }
 
+func NewServiceWithNotify(repo *Repository, notifySvc *NotificationService) *Service {
+	return &Service{repo: repo, notifySvc: notifySvc}
+}
+
+func (s *Service) SetNotificationService(ns *NotificationService) {
+	s.notifySvc = ns
+}
+
 func (s *Service) Create(a *Appointment) error {
-	return s.repo.Create(a)
+	if err := s.repo.Create(a); err != nil {
+		return err
+	}
+	if s.notifySvc != nil {
+		go s.notifySvc.CreateCalendarEvent(a.TenantID, a)
+		go s.notifySvc.SendLineFlexConfirmation(a.TenantID, a)
+	}
+	return nil
 }
 
 func (s *Service) GetByID(tenantID, id string) (*Appointment, error) {

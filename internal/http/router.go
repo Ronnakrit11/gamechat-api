@@ -33,12 +33,12 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/channel/wasender"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/whatsapp"
 	"github.com/ronnakrit/chat-api/internal/modules/clinicservice"
-	"github.com/ronnakrit/chat-api/internal/modules/examinationroom"
 	"github.com/ronnakrit/chat-api/internal/modules/companyinfo"
 	"github.com/ronnakrit/chat-api/internal/modules/coursebundle"
 	"github.com/ronnakrit/chat-api/internal/modules/customer"
 	"github.com/ronnakrit/chat-api/internal/modules/doctor"
 	"github.com/ronnakrit/chat-api/internal/modules/document"
+	"github.com/ronnakrit/chat-api/internal/modules/examinationroom"
 	"github.com/ronnakrit/chat-api/internal/modules/finance"
 	"github.com/ronnakrit/chat-api/internal/modules/financecategory"
 	"github.com/ronnakrit/chat-api/internal/modules/followup"
@@ -735,6 +735,15 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	appointmentService := appointment.NewService(appointmentRepo)
 	appointmentStatsService := appointment.NewStatsService(db)
 	appointmentHandler := appointment.NewHandlerWithStats(appointmentService, appointmentStatsService)
+
+	// Wire appointment notification service (Google Calendar + LINE Flex confirm/reject)
+	appointmentNotifySvc := appointment.NewNotificationService(db, bookingService, lineService, messageRepo, hub)
+	appointmentService.SetNotificationService(appointmentNotifySvc)
+
+	// Set LINE webhook appointment action handler (confirm/reject from patient)
+	lineWebhook.SetAppointmentAction(func(tenantID, appointmentID, action string) error {
+		return appointmentService.UpdateStatus(tenantID, appointmentID, action)
+	})
 
 	appointmentGroup := api.Group("/appointments", middleware.Protected(cfg.JWTSecret))
 	appointmentGroup.Get("/", appointmentHandler.List)
