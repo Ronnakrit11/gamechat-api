@@ -19,6 +19,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/adminstats"
 	"github.com/ronnakrit/chat-api/internal/modules/aiknowledge"
 	"github.com/ronnakrit/chat-api/internal/modules/aisettings"
+	"github.com/ronnakrit/chat-api/internal/modules/allergyalert"
 	"github.com/ronnakrit/chat-api/internal/modules/appointment"
 	"github.com/ronnakrit/chat-api/internal/modules/auth"
 	"github.com/ronnakrit/chat-api/internal/modules/bankaccount"
@@ -44,6 +45,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/doctor"
 	"github.com/ronnakrit/chat-api/internal/modules/document"
 	"github.com/ronnakrit/chat-api/internal/modules/examinationroom"
+	"github.com/ronnakrit/chat-api/internal/modules/facechart"
 	"github.com/ronnakrit/chat-api/internal/modules/finance"
 	"github.com/ronnakrit/chat-api/internal/modules/financecategory"
 	"github.com/ronnakrit/chat-api/internal/modules/followup"
@@ -51,9 +53,11 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/inbox"
 	"github.com/ronnakrit/chat-api/internal/modules/inventory"
 	"github.com/ronnakrit/chat-api/internal/modules/knowledge"
+	"github.com/ronnakrit/chat-api/internal/modules/labreport"
 	"github.com/ronnakrit/chat-api/internal/modules/loyalty"
 	"github.com/ronnakrit/chat-api/internal/modules/medication"
 	"github.com/ronnakrit/chat-api/internal/modules/message"
+	"github.com/ronnakrit/chat-api/internal/modules/opdvisit"
 	pkg "github.com/ronnakrit/chat-api/internal/modules/package"
 	"github.com/ronnakrit/chat-api/internal/modules/patient"
 	"github.com/ronnakrit/chat-api/internal/modules/payment"
@@ -1190,6 +1194,64 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 
 	carDashGroup := api.Group("/car-dashboard", middleware.Protected(cfg.JWTSecret))
 	carDashGroup.Get("/", carBookHandler.GetDashboard)
+
+	// =============================================
+	// EMR / OPD Paperless System Routes
+	// =============================================
+
+	// Allergy Alerts
+	alertRepo := allergyalert.NewRepository(db)
+	alertService := allergyalert.NewService(alertRepo)
+	alertHandler := allergyalert.NewHandler(alertService)
+
+	alertGroup := api.Group("/patients/:patientId/alerts", middleware.Protected(cfg.JWTSecret))
+	alertGroup.Get("/", alertHandler.List)
+	alertGroup.Post("/", alertHandler.Create)
+	alertGroup.Put("/:alertId", alertHandler.Update)
+	alertGroup.Delete("/:alertId", alertHandler.Delete)
+
+	// OPD Visits
+	opdRepo := opdvisit.NewRepository(db)
+	opdService := opdvisit.NewService(opdRepo)
+	opdHandler := opdvisit.NewHandler(opdService)
+
+	opdGroup := api.Group("/opd-visits", middleware.Protected(cfg.JWTSecret))
+	opdGroup.Get("/", opdHandler.List)
+	opdGroup.Post("/", opdHandler.Create)
+	opdGroup.Get("/:id", opdHandler.Get)
+	opdGroup.Put("/:id", opdHandler.Update)
+	opdGroup.Delete("/:id", opdHandler.Delete)
+	opdGroup.Put("/:id/status", opdHandler.UpdateStatus)
+	opdGroup.Post("/:id/complete", opdHandler.Complete)
+	opdGroup.Get("/:id/services", opdHandler.ListServiceItems)
+	opdGroup.Post("/:id/services", opdHandler.AddServiceItem)
+	opdGroup.Delete("/:id/services/:itemId", opdHandler.DeleteServiceItem)
+
+	// Patient Timeline
+	timelineGroup := api.Group("/patients/:patientId/timeline", middleware.Protected(cfg.JWTSecret))
+	timelineGroup.Get("/", opdHandler.Timeline)
+
+	// Lab Results (nested under OPD visits)
+	labRepo := labreport.NewRepository(db)
+	labService := labreport.NewService(labRepo)
+	labHandler := labreport.NewHandler(labService)
+
+	labGroup := api.Group("/opd-visits/:id/labs", middleware.Protected(cfg.JWTSecret))
+	labGroup.Get("/", labHandler.ListByVisit)
+	labGroup.Post("/", labHandler.Create)
+	labGroup.Put("/:labId", labHandler.Update)
+	labGroup.Delete("/:labId", labHandler.Delete)
+
+	// Face Charts (nested under OPD visits)
+	fcRepo := facechart.NewRepository(db)
+	fcService := facechart.NewService(fcRepo)
+	fcHandler := facechart.NewHandler(fcService)
+
+	fcGroup := api.Group("/opd-visits/:id/face-charts", middleware.Protected(cfg.JWTSecret))
+	fcGroup.Get("/", fcHandler.ListByVisit)
+	fcGroup.Post("/", fcHandler.Create)
+	fcGroup.Put("/:chartId", fcHandler.Update)
+	fcGroup.Delete("/:chartId", fcHandler.Delete)
 
 	// WebSocket
 	app.Use("/ws", func(c *fiber.Ctx) error {

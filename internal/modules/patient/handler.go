@@ -16,18 +16,30 @@ func NewHandler(service *Service) *Handler {
 }
 
 type CreatePatientRequest struct {
-	FirstName       string `json:"firstName"`
-	LastName        string `json:"lastName"`
-	IDCard          string `json:"idCard"`
-	DateOfBirth     string `json:"dateOfBirth"`
-	Gender          string `json:"gender"`
-	BloodType       string `json:"bloodType"`
-	Address         string `json:"address"`
-	Phone           string `json:"phone"`
-	Email           string `json:"email"`
-	Allergies       string `json:"allergies"`
-	ChronicDiseases string `json:"chronicDiseases"`
-	Notes           string `json:"notes"`
+	FirstName           string `json:"firstName"`
+	LastName            string `json:"lastName"`
+	IDCard              string `json:"idCard"`
+	DateOfBirth         string `json:"dateOfBirth"`
+	Gender              string `json:"gender"`
+	BloodType           string `json:"bloodType"`
+	Address             string `json:"address"`
+	Phone               string `json:"phone"`
+	Email               string `json:"email"`
+	Allergies           string `json:"allergies"`
+	ChronicDiseases     string `json:"chronicDiseases"`
+	Notes               string `json:"notes"`
+	HNNumber            string `json:"hnNumber"`
+	EmergencyContact    string `json:"emergencyContact"`
+	EmergencyPhone      string `json:"emergencyPhone"`
+	Occupation          string `json:"occupation"`
+	Nationality         string `json:"nationality"`
+	Religion            string `json:"religion"`
+	MaritalStatus       string `json:"maritalStatus"`
+	PastMedicalHistory  string `json:"pastMedicalHistory"`
+	PastSurgicalHistory string `json:"pastSurgicalHistory"`
+	FamilyHistory       string `json:"familyHistory"`
+	SocialHistory       string `json:"socialHistory"`
+	CurrentMedications  string `json:"currentMedications"`
 }
 
 func (h *Handler) Create(c *fiber.Ctx) error {
@@ -43,18 +55,30 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 	}
 
 	p := &Patient{
-		TenantID:        tenantID,
-		FirstName:       req.FirstName,
-		LastName:        req.LastName,
-		IDCard:          req.IDCard,
-		Gender:          req.Gender,
-		BloodType:       req.BloodType,
-		Address:         req.Address,
-		Phone:           req.Phone,
-		Email:           req.Email,
-		Allergies:       req.Allergies,
-		ChronicDiseases: req.ChronicDiseases,
-		Notes:           req.Notes,
+		TenantID:            tenantID,
+		FirstName:           req.FirstName,
+		LastName:            req.LastName,
+		IDCard:              req.IDCard,
+		Gender:              req.Gender,
+		BloodType:           req.BloodType,
+		Address:             req.Address,
+		Phone:               req.Phone,
+		Email:               req.Email,
+		Allergies:           req.Allergies,
+		ChronicDiseases:     req.ChronicDiseases,
+		Notes:               req.Notes,
+		HNNumber:            req.HNNumber,
+		EmergencyContact:    req.EmergencyContact,
+		EmergencyPhone:      req.EmergencyPhone,
+		Occupation:          req.Occupation,
+		Nationality:         req.Nationality,
+		Religion:            req.Religion,
+		MaritalStatus:       req.MaritalStatus,
+		PastMedicalHistory:  req.PastMedicalHistory,
+		PastSurgicalHistory: req.PastSurgicalHistory,
+		FamilyHistory:       req.FamilyHistory,
+		SocialHistory:       req.SocialHistory,
+		CurrentMedications:  req.CurrentMedications,
 	}
 
 	if req.DateOfBirth != "" {
@@ -136,6 +160,18 @@ func (h *Handler) Update(c *fiber.Ctx) error {
 	p.Allergies = req.Allergies
 	p.ChronicDiseases = req.ChronicDiseases
 	p.Notes = req.Notes
+	p.HNNumber = req.HNNumber
+	p.EmergencyContact = req.EmergencyContact
+	p.EmergencyPhone = req.EmergencyPhone
+	p.Occupation = req.Occupation
+	p.Nationality = req.Nationality
+	p.Religion = req.Religion
+	p.MaritalStatus = req.MaritalStatus
+	p.PastMedicalHistory = req.PastMedicalHistory
+	p.PastSurgicalHistory = req.PastSurgicalHistory
+	p.FamilyHistory = req.FamilyHistory
+	p.SocialHistory = req.SocialHistory
+	p.CurrentMedications = req.CurrentMedications
 
 	if req.DateOfBirth != "" {
 		dob, err := time.Parse("2006-01-02", req.DateOfBirth)
