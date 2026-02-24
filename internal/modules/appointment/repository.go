@@ -81,7 +81,7 @@ func (r *Repository) ListByDateAndClinic(tenantID, date, clinicID string) ([]*Ap
 	var rows *sql.Rows
 	var err error
 	if clinicID != "" {
-		query := baseSelect + ` WHERE a.tenant_id = $1 AND a.appointment_date = $2 AND a.clinic_id = $3::uuid ORDER BY a.start_time ASC`
+		query := baseSelect + ` WHERE a.tenant_id = $1 AND a.appointment_date = $2 AND (a.clinic_id = $3::uuid OR a.clinic_id IS NULL) ORDER BY a.start_time ASC`
 		rows, err = r.db.DB.Query(query, tenantID, date, clinicID)
 	} else {
 		query := baseSelect + ` WHERE a.tenant_id = $1 AND a.appointment_date = $2 ORDER BY a.start_time ASC`
@@ -194,7 +194,7 @@ func (r *Repository) GetTodayStats(tenantID, clinicID string) (total int, comple
 				COUNT(*) FILTER (WHERE status = 'completed'),
 				COUNT(*) FILTER (WHERE status IN ('scheduled', 'confirmed', 'arrived'))
 			FROM appointments
-			WHERE tenant_id = $1 AND appointment_date = $2 AND clinic_id = $3::uuid
+			WHERE tenant_id = $1 AND appointment_date = $2 AND (clinic_id = $3::uuid OR clinic_id IS NULL)
 		`
 		err = r.db.DB.QueryRow(query, tenantID, today, clinicID).Scan(&total, &completed, &waiting)
 	} else {
