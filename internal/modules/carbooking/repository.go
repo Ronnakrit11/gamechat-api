@@ -30,7 +30,7 @@ func (r *Repository) CreateBooking(b *CarBooking) error {
 	r.db.DB.QueryRow(`SELECT COUNT(*)+1 FROM car_bookings WHERE tenant_id=$1`, b.TenantID).Scan(&count)
 	b.BookingNumber = fmt.Sprintf("BK-%s-%03d", dateStr, count)
 
-	_, err := r.db.DB.Exec(`INSERT INTO car_bookings (id,tenant_id,car_id,customer_id,booking_number,deposit,total_price,pickup_date,status,notes,created_by,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+	_, err := r.db.DB.Exec(`INSERT INTO car_bookings (id,tenant_id,car_id,customer_id,booking_number,deposit,total_price,pickup_date,status,notes,created_by,created_at,updated_at) VALUES ($1,$2,$3,NULLIF($4,'')::uuid,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		b.ID, b.TenantID, b.CarID, b.CustomerID, b.BookingNumber, b.Deposit, b.TotalPrice, b.PickupDate, b.Status, b.Notes, b.CreatedBy, b.CreatedAt, b.UpdatedAt)
 	if err != nil {
 		return err

@@ -1544,7 +1544,7 @@ CREATE TABLE IF NOT EXISTS car_bookings (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     car_id UUID NOT NULL REFERENCES cars(id) ON DELETE CASCADE,
-    customer_id UUID NOT NULL REFERENCES car_customers(id) ON DELETE CASCADE,
+    customer_id UUID REFERENCES car_customers(id) ON DELETE SET NULL,
     booking_number VARCHAR(100) DEFAULT '',
     deposit DECIMAL(14,2) DEFAULT 0,
     total_price DECIMAL(14,2) DEFAULT 0,

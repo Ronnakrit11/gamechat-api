@@ -34,8 +34,8 @@ func (h *Handler) CreateBooking(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "invalid request"})
 	}
 	b.TenantID = tenantID
-	if b.CarID == "" || b.CustomerID == "" {
-		return c.Status(400).JSON(fiber.Map{"error": "carId and customerId are required"})
+	if b.CarID == "" {
+		return c.Status(400).JSON(fiber.Map{"error": "carId is required"})
 	}
 	if err := h.service.CreateBooking(b); err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
