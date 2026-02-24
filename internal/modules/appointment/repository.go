@@ -109,6 +109,43 @@ func (r *Repository) ListByDateAndClinic(tenantID, date, clinicID string) ([]*Ap
 	return appointments, nil
 }
 
+func (r *Repository) ListByDateRange(tenantID, startDate, endDate string) ([]*Appointment, error) {
+	query := `
+		SELECT a.id, a.tenant_id, COALESCE(a.clinic_id::text, ''), COALESCE(a.patient_id::text, ''), COALESCE(a.doctor_id::text, ''), COALESCE(a.service_id::text, ''),
+			COALESCE(a.conversation_id::text, ''), COALESCE(a.booking_id::text, ''), a.appointment_date::text, a.start_time, a.end_time,
+			COALESCE(a.room, ''), a.status, COALESCE(a.notes, ''), a.is_walkin, a.queue_number,
+			COALESCE(p.first_name || ' ' || p.last_name, ''), COALESCE(d.name, ''), COALESCE(cs.name, ''),
+			a.created_at, a.updated_at
+		FROM appointments a
+		LEFT JOIN patients p ON a.patient_id = p.id
+		LEFT JOIN doctors d ON a.doctor_id = d.id
+		LEFT JOIN clinic_services cs ON a.service_id = cs.id
+		WHERE a.tenant_id = $1 AND a.appointment_date >= $2 AND a.appointment_date <= $3
+		ORDER BY a.start_time ASC
+	`
+	rows, err := r.db.DB.Query(query, tenantID, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var appointments []*Appointment
+	for rows.Next() {
+		ap := &Appointment{}
+		if err := rows.Scan(
+			&ap.ID, &ap.TenantID, &ap.ClinicID, &ap.PatientID, &ap.DoctorID, &ap.ServiceID,
+			&ap.ConversationID, &ap.BookingID, &ap.AppointmentDate, &ap.StartTime, &ap.EndTime,
+			&ap.Room, &ap.Status, &ap.Notes, &ap.IsWalkin, &ap.QueueNumber,
+			&ap.PatientName, &ap.DoctorName, &ap.ServiceName,
+			&ap.CreatedAt, &ap.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		appointments = append(appointments, ap)
+	}
+	return appointments, nil
+}
+
 func (r *Repository) ListByPatient(tenantID, patientID string) ([]*Appointment, error) {
 	query := `
 		SELECT a.id, a.tenant_id, COALESCE(a.clinic_id::text, ''), COALESCE(a.patient_id::text, ''), COALESCE(a.doctor_id::text, ''), COALESCE(a.service_id::text, ''),

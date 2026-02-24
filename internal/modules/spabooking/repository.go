@@ -201,6 +201,25 @@ func (r *Repository) ListByDateAndBranch(tenantID, date, branchID string) ([]*Sp
 	return bookings, nil
 }
 
+func (r *Repository) ListByDateRange(tenantID, startDate, endDate string) ([]*SpaBooking, error) {
+	query := selectBookingQuery + ` WHERE b.tenant_id = $1 AND b.booking_date >= $2 AND b.booking_date <= $3 ORDER BY b.start_time ASC`
+	rows, err := r.db.DB.Query(query, tenantID, startDate, endDate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var bookings []*SpaBooking
+	for rows.Next() {
+		b, err := r.scanBooking(rows)
+		if err != nil {
+			return nil, err
+		}
+		bookings = append(bookings, b)
+	}
+	return bookings, nil
+}
+
 func (r *Repository) ListByConversation(tenantID, conversationID string) ([]*SpaBooking, error) {
 	query := selectBookingQuery + ` WHERE b.tenant_id = $1 AND b.conversation_id = $2::uuid ORDER BY b.start_time DESC`
 	rows, err := r.db.DB.Query(query, tenantID, conversationID)

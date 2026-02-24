@@ -86,10 +86,24 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 func (h *Handler) List(c *fiber.Ctx) error {
 	tenantID := middleware.GetTenantID(c)
 	date := c.Query("date")
+	startDate := c.Query("startDate")
+	endDate := c.Query("endDate")
 	conversationID := c.Query("conversationId")
 
 	if conversationID != "" {
 		bookings, err := h.service.ListByConversation(tenantID, conversationID)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to fetch bookings: " + err.Error()})
+		}
+		if bookings == nil {
+			bookings = []*SpaBooking{}
+		}
+		return c.JSON(bookings)
+	}
+
+	// Date range query (for calendar views)
+	if startDate != "" && endDate != "" {
+		bookings, err := h.service.ListByDateRange(tenantID, startDate, endDate)
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to fetch bookings: " + err.Error()})
 		}

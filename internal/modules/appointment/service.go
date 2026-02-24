@@ -40,6 +40,10 @@ func (s *Service) ListByDateAndClinic(tenantID, date, clinicID string) ([]*Appoi
 	return s.repo.ListByDateAndClinic(tenantID, date, clinicID)
 }
 
+func (s *Service) ListByDateRange(tenantID, startDate, endDate string) ([]*Appointment, error) {
+	return s.repo.ListByDateRange(tenantID, startDate, endDate)
+}
+
 func (s *Service) ListByPatient(tenantID, patientID string) ([]*Appointment, error) {
 	return s.repo.ListByPatient(tenantID, patientID)
 }

@@ -38,6 +38,10 @@ func (s *Service) ListByDateAndBranch(tenantID, date, branchID string) ([]*SpaBo
 	return s.repo.ListByDateAndBranch(tenantID, date, branchID)
 }
 
+func (s *Service) ListByDateRange(tenantID, startDate, endDate string) ([]*SpaBooking, error) {
+	return s.repo.ListByDateRange(tenantID, startDate, endDate)
+}
+
 func (s *Service) ListByConversation(tenantID, conversationID string) ([]*SpaBooking, error) {
 	return s.repo.ListByConversation(tenantID, conversationID)
 }

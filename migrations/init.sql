@@ -661,6 +661,18 @@ CREATE TABLE IF NOT EXISTS patients (
     allergies TEXT DEFAULT '',
     chronic_diseases TEXT DEFAULT '',
     notes TEXT DEFAULT '',
+    hn_number VARCHAR(50) DEFAULT '',
+    emergency_contact VARCHAR(255) DEFAULT '',
+    emergency_phone VARCHAR(50) DEFAULT '',
+    occupation VARCHAR(255) DEFAULT '',
+    nationality VARCHAR(100) DEFAULT '',
+    religion VARCHAR(100) DEFAULT '',
+    marital_status VARCHAR(50) DEFAULT '',
+    past_medical_history TEXT DEFAULT '',
+    past_surgical_history TEXT DEFAULT '',
+    family_history TEXT DEFAULT '',
+    social_history TEXT DEFAULT '',
+    current_medications TEXT DEFAULT '',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
@@ -668,6 +680,7 @@ CREATE INDEX IF NOT EXISTS idx_patients_tenant ON patients(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_patients_name ON patients(tenant_id, first_name, last_name);
 CREATE INDEX IF NOT EXISTS idx_patients_phone ON patients(tenant_id, phone);
 CREATE INDEX IF NOT EXISTS idx_patients_id_card ON patients(tenant_id, id_card);
+CREATE INDEX IF NOT EXISTS idx_patients_hn ON patients(tenant_id, hn_number);
 
 -- Patient-Conversation link (many-to-many)
 CREATE TABLE IF NOT EXISTS patient_conversations (
