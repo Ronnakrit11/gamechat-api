@@ -64,22 +64,41 @@ func (ns *NotificationService) CreateCalendarEvent(tenantID string, a *Appointme
 
 // SendLineFlexConfirmation sends a LINE Flex Message asking patient to confirm/reject
 func (ns *NotificationService) SendLineFlexConfirmation(tenantID string, a *Appointment) {
-	if ns.lineService == nil || a.PatientID == "" {
+	if ns.lineService == nil {
 		return
 	}
 
-	// Find patient's LINE conversation
-	row := ns.db.DB.QueryRow(`
-		SELECT c.customer_id, c.id::text, c.line_account_id::text
-		FROM patient_conversations pc
-		JOIN conversations c ON pc.conversation_id = c.id
-		WHERE pc.patient_id = $1 AND c.line_account_id IS NOT NULL
-		LIMIT 1
-	`, a.PatientID)
-
 	var customerID, conversationID, lineAccountID string
-	if err := row.Scan(&customerID, &conversationID, &lineAccountID); err != nil {
-		log.Printf("[Appointment] No LINE conversation found for patient %s: %v", a.PatientID, err)
+
+	// Try 1: If conversationId is set (e.g. booking from chat), use it directly
+	if a.ConversationID != "" {
+		row := ns.db.DB.QueryRow(`
+			SELECT customer_id, id::text, COALESCE(line_account_id::text, '')
+			FROM conversations
+			WHERE id = $1 AND tenant_id = $2 AND line_account_id IS NOT NULL
+		`, a.ConversationID, tenantID)
+		if err := row.Scan(&customerID, &conversationID, &lineAccountID); err != nil {
+			log.Printf("[Appointment] Conversation %s is not a LINE conversation: %v", a.ConversationID, err)
+		}
+	}
+
+	// Try 2: If no LINE conversation found via conversationId, try via patientId
+	if lineAccountID == "" && a.PatientID != "" {
+		row := ns.db.DB.QueryRow(`
+			SELECT c.customer_id, c.id::text, c.line_account_id::text
+			FROM patient_conversations pc
+			JOIN conversations c ON pc.conversation_id = c.id
+			WHERE pc.patient_id = $1 AND c.line_account_id IS NOT NULL
+			LIMIT 1
+		`, a.PatientID)
+		if err := row.Scan(&customerID, &conversationID, &lineAccountID); err != nil {
+			log.Printf("[Appointment] No LINE conversation found for patient %s: %v", a.PatientID, err)
+		}
+	}
+
+	// If still no LINE conversation found, give up
+	if lineAccountID == "" || customerID == "" {
+		log.Printf("[Appointment] No LINE conversation found for appointment %s (conversationId=%s, patientId=%s)", a.ID, a.ConversationID, a.PatientID)
 		return
 	}
 
@@ -170,10 +189,10 @@ func buildAppointmentFlexMessage(a *Appointment) map[string]interface{} {
 			"color":  "#1DB446",
 		},
 		map[string]interface{}{
-			"type":    "box",
-			"layout":  "vertical",
-			"margin":  "lg",
-			"spacing": "sm",
+			"type":     "box",
+			"layout":   "vertical",
+			"margin":   "lg",
+			"spacing":  "sm",
 			"contents": buildInfoRows(dateStr, timeStr, a),
 		},
 	}
@@ -242,8 +261,8 @@ func buildInfoRows(dateStr, timeStr string, a *Appointment) []interface{} {
 
 func infoRow(label, value string) map[string]interface{} {
 	return map[string]interface{}{
-		"type":    "box",
-		"layout":  "horizontal",
+		"type":   "box",
+		"layout": "horizontal",
 		"contents": []interface{}{
 			map[string]interface{}{
 				"type":  "text",

@@ -83,6 +83,17 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 		a.Status = "arrived"
 	}
 
+	// Populate names for notification Flex message
+	if a.DoctorID != "" {
+		_ = h.service.repo.db.DB.QueryRow(`SELECT COALESCE(name,'') FROM doctors WHERE id = $1`, a.DoctorID).Scan(&a.DoctorName)
+	}
+	if a.ServiceID != "" {
+		_ = h.service.repo.db.DB.QueryRow(`SELECT COALESCE(name,'') FROM clinic_services WHERE id = $1`, a.ServiceID).Scan(&a.ServiceName)
+	}
+	if a.PatientID != "" {
+		_ = h.service.repo.db.DB.QueryRow(`SELECT COALESCE(first_name || ' ' || last_name,'') FROM patients WHERE id = $1`, a.PatientID).Scan(&a.PatientName)
+	}
+
 	if err := h.service.Create(a); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to create appointment: " + err.Error()})
 	}
