@@ -1,6 +1,8 @@
 package carbooking
 
 import (
+	"log"
+
 	"github.com/gofiber/fiber/v2"
 	"github.com/ronnakrit/chat-api/internal/http/middleware"
 )
@@ -31,13 +33,15 @@ func (h *Handler) CreateBooking(c *fiber.Ctx) error {
 	tenantID := middleware.GetTenantID(c)
 	b := &CarBooking{}
 	if err := c.BodyParser(b); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "invalid request"})
+		log.Printf("[CarBooking] BodyParser error: %v, body: %s", err, string(c.Body()))
+		return c.Status(400).JSON(fiber.Map{"error": "invalid request: " + err.Error()})
 	}
 	b.TenantID = tenantID
 	if b.CarID == "" {
 		return c.Status(400).JSON(fiber.Map{"error": "carId is required"})
 	}
 	if err := h.service.CreateBooking(b); err != nil {
+		log.Printf("[CarBooking] CreateBooking error: %v", err)
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.Status(201).JSON(b)
