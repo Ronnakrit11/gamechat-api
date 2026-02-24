@@ -17,6 +17,7 @@ func NewHandler(service *Service) *Handler {
 }
 
 type CreateBookingRequest struct {
+	BranchID       string `json:"branchId"`
 	CustomerName   string `json:"customerName"`
 	CustomerPhone  string `json:"customerPhone"`
 	ConversationID string `json:"conversationId"`
@@ -53,6 +54,7 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 
 	b := &SpaBooking{
 		TenantID:       tenantID,
+		BranchID:       req.BranchID,
 		CustomerName:   req.CustomerName,
 		CustomerPhone:  req.CustomerPhone,
 		ConversationID: req.ConversationID,
@@ -97,7 +99,8 @@ func (h *Handler) List(c *fiber.Ctx) error {
 		return c.JSON(bookings)
 	}
 
-	bookings, err := h.service.ListByDate(tenantID, date)
+	branchID := c.Query("branchId")
+	bookings, err := h.service.ListByDateAndBranch(tenantID, date, branchID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to fetch bookings: " + err.Error()})
 	}

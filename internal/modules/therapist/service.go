@@ -20,6 +20,10 @@ func (s *Service) List(tenantID string) ([]*Therapist, error) {
 	return s.repo.List(tenantID)
 }
 
+func (s *Service) ListByBranch(tenantID, branchID string) ([]*Therapist, error) {
+	return s.repo.ListByBranch(tenantID, branchID)
+}
+
 func (s *Service) Update(t *Therapist) error {
 	return s.repo.Update(t)
 }

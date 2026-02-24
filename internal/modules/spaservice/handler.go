@@ -14,6 +14,7 @@ func NewHandler(service *Service) *Handler {
 }
 
 type CreateRequest struct {
+	BranchID        string  `json:"branchId"`
 	Name            string  `json:"name"`
 	Description     string  `json:"description"`
 	Category        string  `json:"category"`
@@ -36,6 +37,7 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 
 	s := &SpaService{
 		TenantID:        tenantID,
+		BranchID:        req.BranchID,
 		Name:            req.Name,
 		Description:     req.Description,
 		Category:        req.Category,
@@ -56,7 +58,8 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 
 func (h *Handler) List(c *fiber.Ctx) error {
 	tenantID := middleware.GetTenantID(c)
-	services, err := h.service.List(tenantID)
+	branchID := c.Query("branchId")
+	services, err := h.service.ListByBranch(tenantID, branchID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to fetch services: " + err.Error()})
 	}
@@ -99,6 +102,7 @@ func (h *Handler) Update(c *fiber.Ctx) error {
 	s.DurationMinutes = req.DurationMinutes
 	s.ImageURL = req.ImageURL
 	s.IsActive = req.IsActive
+	s.BranchID = req.BranchID
 
 	if err := h.service.Update(s); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to update service: " + err.Error()})

@@ -36,6 +36,10 @@ func (s *Service) ListByDate(tenantID, date string) ([]*Appointment, error) {
 	return s.repo.ListByDate(tenantID, date)
 }
 
+func (s *Service) ListByDateAndClinic(tenantID, date, clinicID string) ([]*Appointment, error) {
+	return s.repo.ListByDateAndClinic(tenantID, date, clinicID)
+}
+
 func (s *Service) ListByPatient(tenantID, patientID string) ([]*Appointment, error) {
 	return s.repo.ListByPatient(tenantID, patientID)
 }
@@ -56,6 +60,6 @@ func (s *Service) GetNextQueueNumber(tenantID, date string) (int, error) {
 	return s.repo.GetNextQueueNumber(tenantID, date)
 }
 
-func (s *Service) GetTodayStats(tenantID string) (total int, completed int, waiting int, err error) {
-	return s.repo.GetTodayStats(tenantID)
+func (s *Service) GetTodayStats(tenantID, clinicID string) (total int, completed int, waiting int, err error) {
+	return s.repo.GetTodayStats(tenantID, clinicID)
 }

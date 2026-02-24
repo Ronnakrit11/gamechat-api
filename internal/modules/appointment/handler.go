@@ -21,6 +21,7 @@ func NewHandlerWithStats(service *Service, statsService *StatsService) *Handler 
 }
 
 type CreateAppointmentRequest struct {
+	ClinicID       string `json:"clinicId"`
 	PatientID      string `json:"patientId"`
 	DoctorID       string `json:"doctorId"`
 	ServiceID      string `json:"serviceId"`
@@ -62,6 +63,7 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 
 	a := &Appointment{
 		TenantID:        tenantID,
+		ClinicID:        req.ClinicID,
 		PatientID:       req.PatientID,
 		DoctorID:        req.DoctorID,
 		ServiceID:       req.ServiceID,
@@ -108,7 +110,14 @@ func (h *Handler) List(c *fiber.Ctx) error {
 		date = time.Now().Format("2006-01-02")
 	}
 
-	appointments, err := h.service.ListByDate(tenantID, date)
+	clinicID := c.Query("clinicId")
+	var appointments []*Appointment
+	var err error
+	if clinicID != "" {
+		appointments, err = h.service.ListByDateAndClinic(tenantID, date, clinicID)
+	} else {
+		appointments, err = h.service.ListByDate(tenantID, date)
+	}
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to fetch appointments: " + err.Error()})
 	}
@@ -217,8 +226,9 @@ func (h *Handler) Delete(c *fiber.Ctx) error {
 
 func (h *Handler) GetTodayStats(c *fiber.Ctx) error {
 	tenantID := middleware.GetTenantID(c)
+	clinicID := c.Query("clinicId")
 
-	total, completed, waiting, err := h.service.GetTodayStats(tenantID)
+	total, completed, waiting, err := h.service.GetTodayStats(tenantID, clinicID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to get stats: " + err.Error()})
 	}
@@ -240,6 +250,21 @@ func (h *Handler) GetDashboardStats(c *fiber.Ctx) error {
 	stats, err := h.statsService.GetDashboardStats(tenantID)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to get dashboard stats: " + err.Error()})
+	}
+
+	return c.JSON(stats)
+}
+
+func (h *Handler) GetDashboardStatsByClinic(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+
+	if h.statsService == nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Stats service not configured"})
+	}
+
+	stats, err := h.statsService.GetDashboardStatsByClinic(tenantID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to get dashboard stats by clinic: " + err.Error()})
 	}
 
 	return c.JSON(stats)

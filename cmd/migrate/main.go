@@ -119,6 +119,18 @@ DO $$ BEGIN
 END $$;
 `,
 		},
+		{
+			name: "add is_primary_owner to users",
+			query: `
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='users' AND column_name='is_primary_owner') THEN
+        ALTER TABLE users ADD COLUMN is_primary_owner BOOLEAN NOT NULL DEFAULT FALSE;
+        -- Mark existing owners who registered themselves as primary owners
+        UPDATE users SET is_primary_owner = TRUE WHERE role = 'owner';
+    END IF;
+END $$;
+`,
+		},
 	}
 
 	for _, m := range queries {

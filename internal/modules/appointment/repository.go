@@ -185,16 +185,28 @@ func (r *Repository) GetNextQueueNumber(tenantID, date string) (int, error) {
 	return num, err
 }
 
-func (r *Repository) GetTodayStats(tenantID string) (total int, completed int, waiting int, err error) {
+func (r *Repository) GetTodayStats(tenantID, clinicID string) (total int, completed int, waiting int, err error) {
 	today := time.Now().Format("2006-01-02")
-	query := `
-		SELECT
-			COUNT(*),
-			COUNT(*) FILTER (WHERE status = 'completed'),
-			COUNT(*) FILTER (WHERE status IN ('scheduled', 'confirmed', 'arrived'))
-		FROM appointments
-		WHERE tenant_id = $1 AND appointment_date = $2
-	`
-	err = r.db.DB.QueryRow(query, tenantID, today).Scan(&total, &completed, &waiting)
+	if clinicID != "" {
+		query := `
+			SELECT
+				COUNT(*),
+				COUNT(*) FILTER (WHERE status = 'completed'),
+				COUNT(*) FILTER (WHERE status IN ('scheduled', 'confirmed', 'arrived'))
+			FROM appointments
+			WHERE tenant_id = $1 AND appointment_date = $2 AND clinic_id = $3::uuid
+		`
+		err = r.db.DB.QueryRow(query, tenantID, today, clinicID).Scan(&total, &completed, &waiting)
+	} else {
+		query := `
+			SELECT
+				COUNT(*),
+				COUNT(*) FILTER (WHERE status = 'completed'),
+				COUNT(*) FILTER (WHERE status IN ('scheduled', 'confirmed', 'arrived'))
+			FROM appointments
+			WHERE tenant_id = $1 AND appointment_date = $2
+		`
+		err = r.db.DB.QueryRow(query, tenantID, today).Scan(&total, &completed, &waiting)
+	}
 	return
 }

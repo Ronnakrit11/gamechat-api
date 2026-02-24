@@ -52,17 +52,17 @@ func (r *Repository) Create(b *SpaBooking) error {
 	b.UpdatedAt = time.Now()
 
 	query := `
-		INSERT INTO spa_bookings (id, tenant_id, customer_name, customer_phone, conversation_id, service_id, therapist_id, room_id,
+		INSERT INTO spa_bookings (id, tenant_id, branch_id, customer_name, customer_phone, conversation_id, service_id, therapist_id, room_id,
 			booking_date, start_time, end_time, status, notes, is_walkin, queue_number, google_event_id, created_at, updated_at)
-		VALUES ($1::uuid, $2::uuid, $3, $4,
-			CASE WHEN $5='' THEN NULL ELSE $5::uuid END,
+		VALUES ($1::uuid, $2::uuid, CASE WHEN $3='' THEN NULL ELSE $3::uuid END, $4, $5,
 			CASE WHEN $6='' THEN NULL ELSE $6::uuid END,
 			CASE WHEN $7='' THEN NULL ELSE $7::uuid END,
 			CASE WHEN $8='' THEN NULL ELSE $8::uuid END,
-			$9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+			CASE WHEN $9='' THEN NULL ELSE $9::uuid END,
+			$10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 	`
 	_, err = tx.Exec(query,
-		b.ID, b.TenantID, b.CustomerName, b.CustomerPhone, b.ConversationID, b.ServiceID, b.TherapistID, b.RoomID,
+		b.ID, b.TenantID, b.BranchID, b.CustomerName, b.CustomerPhone, b.ConversationID, b.ServiceID, b.TherapistID, b.RoomID,
 		b.BookingDate, b.StartTime, b.EndTime, b.Status, b.Notes, b.IsWalkin, b.QueueNumber, b.GoogleEventID,
 		b.CreatedAt, b.UpdatedAt,
 	)
@@ -119,17 +119,17 @@ func (r *Repository) CreateWithQueueNumber(b *SpaBooking) error {
 	b.UpdatedAt = time.Now()
 
 	query := `
-		INSERT INTO spa_bookings (id, tenant_id, customer_name, customer_phone, conversation_id, service_id, therapist_id, room_id,
+		INSERT INTO spa_bookings (id, tenant_id, branch_id, customer_name, customer_phone, conversation_id, service_id, therapist_id, room_id,
 			booking_date, start_time, end_time, status, notes, is_walkin, queue_number, google_event_id, created_at, updated_at)
-		VALUES ($1::uuid, $2::uuid, $3, $4,
-			CASE WHEN $5='' THEN NULL ELSE $5::uuid END,
+		VALUES ($1::uuid, $2::uuid, CASE WHEN $3='' THEN NULL ELSE $3::uuid END, $4, $5,
 			CASE WHEN $6='' THEN NULL ELSE $6::uuid END,
 			CASE WHEN $7='' THEN NULL ELSE $7::uuid END,
 			CASE WHEN $8='' THEN NULL ELSE $8::uuid END,
-			$9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+			CASE WHEN $9='' THEN NULL ELSE $9::uuid END,
+			$10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 	`
 	_, err = tx.Exec(query,
-		b.ID, b.TenantID, b.CustomerName, b.CustomerPhone, b.ConversationID, b.ServiceID, b.TherapistID, b.RoomID,
+		b.ID, b.TenantID, b.BranchID, b.CustomerName, b.CustomerPhone, b.ConversationID, b.ServiceID, b.TherapistID, b.RoomID,
 		b.BookingDate, b.StartTime, b.EndTime, b.Status, b.Notes, b.IsWalkin, b.QueueNumber, b.GoogleEventID,
 		b.CreatedAt, b.UpdatedAt,
 	)
@@ -143,7 +143,7 @@ func (r *Repository) CreateWithQueueNumber(b *SpaBooking) error {
 func (r *Repository) scanBooking(scanner interface{ Scan(...interface{}) error }) (*SpaBooking, error) {
 	b := &SpaBooking{}
 	err := scanner.Scan(
-		&b.ID, &b.TenantID, &b.CustomerName, &b.CustomerPhone,
+		&b.ID, &b.TenantID, &b.BranchID, &b.CustomerName, &b.CustomerPhone,
 		&b.ConversationID, &b.ServiceID, &b.TherapistID, &b.RoomID,
 		&b.BookingDate, &b.StartTime, &b.EndTime, &b.Status, &b.Notes,
 		&b.IsWalkin, &b.QueueNumber, &b.GoogleEventID,
@@ -154,7 +154,7 @@ func (r *Repository) scanBooking(scanner interface{ Scan(...interface{}) error }
 }
 
 const selectBookingQuery = `
-	SELECT b.id, b.tenant_id, b.customer_name, COALESCE(b.customer_phone,''),
+	SELECT b.id, b.tenant_id, COALESCE(b.branch_id::text,''), b.customer_name, COALESCE(b.customer_phone,''),
 		COALESCE(b.conversation_id::text,''), COALESCE(b.service_id::text,''), COALESCE(b.therapist_id::text,''), COALESCE(b.room_id::text,''),
 		b.booking_date::text, b.start_time, b.end_time, b.status, COALESCE(b.notes,''),
 		b.is_walkin, b.queue_number, COALESCE(b.google_event_id,''),
@@ -172,8 +172,19 @@ func (r *Repository) GetByID(tenantID, id string) (*SpaBooking, error) {
 }
 
 func (r *Repository) ListByDate(tenantID, date string) ([]*SpaBooking, error) {
-	query := selectBookingQuery + ` WHERE b.tenant_id = $1 AND b.booking_date = $2 ORDER BY b.start_time ASC`
-	rows, err := r.db.DB.Query(query, tenantID, date)
+	return r.ListByDateAndBranch(tenantID, date, "")
+}
+
+func (r *Repository) ListByDateAndBranch(tenantID, date, branchID string) ([]*SpaBooking, error) {
+	var rows *sql.Rows
+	var err error
+	if branchID != "" {
+		query := selectBookingQuery + ` WHERE b.tenant_id = $1 AND b.booking_date = $2 AND b.branch_id = $3::uuid ORDER BY b.start_time ASC`
+		rows, err = r.db.DB.Query(query, tenantID, date, branchID)
+	} else {
+		query := selectBookingQuery + ` WHERE b.tenant_id = $1 AND b.booking_date = $2 ORDER BY b.start_time ASC`
+		rows, err = r.db.DB.Query(query, tenantID, date)
+	}
 	if err != nil {
 		return nil, err
 	}

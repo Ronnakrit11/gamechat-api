@@ -5,6 +5,7 @@ import "time"
 type SpaBilling struct {
 	ID             string        `json:"id"`
 	TenantID       string        `json:"tenantId"`
+	BranchID       string        `json:"branchId"`
 	BookingID      string        `json:"bookingId"`
 	CustomerName   string        `json:"customerName"`
 	ReceiptNumber  string        `json:"receiptNumber"`

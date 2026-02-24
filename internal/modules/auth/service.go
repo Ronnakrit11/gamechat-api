@@ -34,11 +34,12 @@ func (s *Service) Register(email, password, name string) (*User, string, error) 
 		return nil, "", errors.New("failed to hash password")
 	}
 
-	// Create user
+	// Create user (registered = primary owner)
 	user := &User{
-		Email:    email,
-		Password: string(hashedPassword),
-		Name:     name,
+		Email:          email,
+		Password:       string(hashedPassword),
+		Name:           name,
+		IsPrimaryOwner: true,
 	}
 
 	if err := s.repo.Create(user); err != nil {
@@ -86,6 +87,7 @@ func (s *Service) generateToken(user *User) (string, error) {
 		"email":            user.Email,
 		"tenant_id":        user.TenantID,
 		"role":             user.Role,
+		"is_primary_owner": user.IsPrimaryOwner,
 		"allowed_channels": user.AllowedChannels,
 		"package_id":       user.PackageID,
 		"exp":              time.Now().Add(time.Hour * 24 * 7).Unix(),
@@ -132,6 +134,22 @@ func (s *Service) CreateUserInTenant(email, password, name, tenantID, role strin
 
 	if allowedChannels == nil {
 		allowedChannels = []string{}
+	}
+
+	// If role is owner, create a new tenant so they have isolated data
+	// NOT primary owner — created from /owner dashboard
+	if role == "owner" {
+		user := &User{
+			Email:          email,
+			Password:       string(hashedPassword),
+			Name:           name,
+			Role:           "owner",
+			IsPrimaryOwner: false,
+		}
+		if err := s.repo.Create(user); err != nil {
+			return nil, errors.New("failed to create owner with new tenant")
+		}
+		return user, nil
 	}
 
 	user := &User{

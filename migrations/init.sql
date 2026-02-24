@@ -998,6 +998,42 @@ CREATE TABLE IF NOT EXISTS spa_reviews (
 CREATE INDEX IF NOT EXISTS idx_spa_reviews_tenant ON spa_reviews(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_spa_reviews_therapist ON spa_reviews(therapist_id);
 
+-- Spa branches (like clinics but for spa/massage)
+CREATE TABLE IF NOT EXISTS spa_branches (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    name VARCHAR(255) NOT NULL,
+    address TEXT DEFAULT '',
+    phone VARCHAR(50) DEFAULT '',
+    logo_url TEXT DEFAULT '',
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_spa_branches_tenant ON spa_branches(tenant_id);
+
+-- Add branch_id to spa tables
+ALTER TABLE therapists ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES spa_branches(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_therapists_branch ON therapists(branch_id);
+
+ALTER TABLE spa_services ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES spa_branches(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_spa_services_branch ON spa_services(branch_id);
+
+ALTER TABLE spa_rooms ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES spa_branches(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_spa_rooms_branch ON spa_rooms(branch_id);
+
+ALTER TABLE spa_bookings ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES spa_branches(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_spa_bookings_branch ON spa_bookings(branch_id);
+
+ALTER TABLE spa_billing ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES spa_branches(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_spa_billing_branch ON spa_billing(branch_id);
+
+ALTER TABLE spa_member_packages ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES spa_branches(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_spa_member_packages_branch ON spa_member_packages(branch_id);
+
+ALTER TABLE spa_reviews ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES spa_branches(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_spa_reviews_branch ON spa_reviews(branch_id);
+
 -- Spa customer-conversation link
 CREATE TABLE IF NOT EXISTS spa_customer_conversations (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

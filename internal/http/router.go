@@ -57,6 +57,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/product"
 	"github.com/ronnakrit/chat-api/internal/modules/spabilling"
 	"github.com/ronnakrit/chat-api/internal/modules/spabooking"
+	"github.com/ronnakrit/chat-api/internal/modules/spabranch"
 	"github.com/ronnakrit/chat-api/internal/modules/spamembership"
 	"github.com/ronnakrit/chat-api/internal/modules/spareview"
 	"github.com/ronnakrit/chat-api/internal/modules/sparoom"
@@ -769,6 +770,7 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	appointmentGroup.Post("/", appointmentHandler.Create)
 	appointmentGroup.Get("/today-stats", appointmentHandler.GetTodayStats)
 	appointmentGroup.Get("/dashboard-stats", appointmentHandler.GetDashboardStats)
+	appointmentGroup.Get("/dashboard-stats-by-clinic", appointmentHandler.GetDashboardStatsByClinic)
 	appointmentGroup.Get("/:id", appointmentHandler.Get)
 	appointmentGroup.Put("/:id", appointmentHandler.Update)
 	appointmentGroup.Put("/:id/status", appointmentHandler.UpdateStatus)
@@ -831,6 +833,18 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	// =============================================
 	// Spa & Massage Module Routes
 	// =============================================
+
+	// Spa Branch routes
+	spaBranchRepo := spabranch.NewRepository(db)
+	spaBranchSvc := spabranch.NewService(spaBranchRepo)
+	spaBranchHandler := spabranch.NewHandler(spaBranchSvc)
+
+	spaBranchGroup := api.Group("/spa-branches", middleware.Protected(cfg.JWTSecret))
+	spaBranchGroup.Get("/", spaBranchHandler.List)
+	spaBranchGroup.Post("/", spaBranchHandler.Create)
+	spaBranchGroup.Get("/:id", spaBranchHandler.Get)
+	spaBranchGroup.Put("/:id", spaBranchHandler.Update)
+	spaBranchGroup.Delete("/:id", spaBranchHandler.Delete)
 
 	// Therapist routes
 	therapistRepo := therapist.NewRepository(db)

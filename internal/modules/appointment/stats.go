@@ -15,13 +15,13 @@ func NewStatsService(db *storage.Postgres) *StatsService {
 }
 
 type MonthlyStats struct {
-	Month           string  `json:"month"`
-	TotalPatients   int     `json:"totalPatients"`
-	NewPatients     int     `json:"newPatients"`
-	TotalAppointments int  `json:"totalAppointments"`
-	CompletedAppointments int `json:"completedAppointments"`
-	CancelledAppointments int `json:"cancelledAppointments"`
-	TotalRevenue    float64 `json:"totalRevenue"`
+	Month                 string  `json:"month"`
+	TotalPatients         int     `json:"totalPatients"`
+	NewPatients           int     `json:"newPatients"`
+	TotalAppointments     int     `json:"totalAppointments"`
+	CompletedAppointments int     `json:"completedAppointments"`
+	CancelledAppointments int     `json:"cancelledAppointments"`
+	TotalRevenue          float64 `json:"totalRevenue"`
 }
 
 type PopularService struct {
@@ -134,4 +134,90 @@ func (ss *StatsService) GetDashboardStats(tenantID string) (*DashboardStats, err
 	}
 
 	return stats, nil
+}
+
+type ClinicBranchStats struct {
+	ClinicID       string `json:"clinicId"`
+	ClinicName     string `json:"clinicName"`
+	TodayTotal     int    `json:"todayTotal"`
+	TodayCompleted int    `json:"todayCompleted"`
+	TodayWaiting   int    `json:"todayWaiting"`
+	MonthTotal     int    `json:"monthTotal"`
+	MonthCompleted int    `json:"monthCompleted"`
+	TotalPatients  int    `json:"totalPatients"`
+	ActiveDoctors  int    `json:"activeDoctors"`
+}
+
+type DashboardStatsByClinic struct {
+	Overall  *DashboardStats     `json:"overall"`
+	Branches []ClinicBranchStats `json:"branches"`
+}
+
+func (ss *StatsService) GetDashboardStatsByClinic(tenantID string) (*DashboardStatsByClinic, error) {
+	overall, err := ss.GetDashboardStats(tenantID)
+	if err != nil {
+		return nil, err
+	}
+
+	now := time.Now()
+	today := now.Format("2006-01-02")
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+
+	// Get all clinics for this tenant
+	clinicRows, err := ss.db.DB.Query(`
+		SELECT id::text, name FROM clinics WHERE tenant_id = $1::uuid AND is_active = true ORDER BY name ASC
+	`, tenantID)
+	if err != nil {
+		return &DashboardStatsByClinic{Overall: overall, Branches: []ClinicBranchStats{}}, nil
+	}
+	defer clinicRows.Close()
+
+	var branches []ClinicBranchStats
+	for clinicRows.Next() {
+		var b ClinicBranchStats
+		if err := clinicRows.Scan(&b.ClinicID, &b.ClinicName); err != nil {
+			continue
+		}
+		branches = append(branches, b)
+	}
+
+	// For each clinic, get stats
+	for i := range branches {
+		cid := branches[i].ClinicID
+
+		// Today's appointment stats
+		ss.db.DB.QueryRow(`
+			SELECT COUNT(*),
+				COUNT(*) FILTER (WHERE status = 'completed'),
+				COUNT(*) FILTER (WHERE status IN ('scheduled', 'confirmed', 'arrived'))
+			FROM appointments
+			WHERE tenant_id = $1 AND appointment_date = $2 AND clinic_id = $3::uuid
+		`, tenantID, today, cid).Scan(&branches[i].TodayTotal, &branches[i].TodayCompleted, &branches[i].TodayWaiting)
+
+		// Month appointment stats
+		ss.db.DB.QueryRow(`
+			SELECT COUNT(*), COUNT(*) FILTER (WHERE status = 'completed')
+			FROM appointments
+			WHERE tenant_id = $1 AND appointment_date >= $2 AND clinic_id = $3::uuid
+		`, tenantID, monthStart, cid).Scan(&branches[i].MonthTotal, &branches[i].MonthCompleted)
+
+		// Patients via clinic_patients junction
+		ss.db.DB.QueryRow(`
+			SELECT COUNT(*) FROM clinic_patients WHERE clinic_id = $1::uuid
+		`, cid).Scan(&branches[i].TotalPatients)
+
+		// Doctors via clinic_doctors junction
+		ss.db.DB.QueryRow(`
+			SELECT COUNT(*) FROM clinic_doctors WHERE clinic_id = $1::uuid
+		`, cid).Scan(&branches[i].ActiveDoctors)
+	}
+
+	if branches == nil {
+		branches = []ClinicBranchStats{}
+	}
+
+	return &DashboardStatsByClinic{
+		Overall:  overall,
+		Branches: branches,
+	}, nil
 }

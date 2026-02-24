@@ -5,6 +5,7 @@ import "time"
 type Therapist struct {
 	ID          string    `json:"id"`
 	TenantID    string    `json:"tenantId"`
+	BranchID    string    `json:"branchId"`
 	Name        string    `json:"name"`
 	Nickname    string    `json:"nickname"`
 	Phone       string    `json:"phone"`
@@ -17,11 +18,11 @@ type Therapist struct {
 }
 
 type TherapistSchedule struct {
-	ID           string    `json:"id"`
-	TherapistID  string    `json:"therapistId"`
-	DayOfWeek    int       `json:"dayOfWeek"`
-	StartTime    string    `json:"startTime"`
-	EndTime      string    `json:"endTime"`
-	IsAvailable  bool      `json:"isAvailable"`
-	CreatedAt    time.Time `json:"createdAt"`
+	ID          string    `json:"id"`
+	TherapistID string    `json:"therapistId"`
+	DayOfWeek   int       `json:"dayOfWeek"`
+	StartTime   string    `json:"startTime"`
+	EndTime     string    `json:"endTime"`
+	IsAvailable bool      `json:"isAvailable"`
+	CreatedAt   time.Time `json:"createdAt"`
 }

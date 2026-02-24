@@ -31,6 +31,13 @@ func (s *Service) ListByDate(tenantID, date string) ([]*SpaBooking, error) {
 	return s.repo.ListByDate(tenantID, date)
 }
 
+func (s *Service) ListByDateAndBranch(tenantID, date, branchID string) ([]*SpaBooking, error) {
+	if date == "" {
+		date = time.Now().Format("2006-01-02")
+	}
+	return s.repo.ListByDateAndBranch(tenantID, date, branchID)
+}
+
 func (s *Service) ListByConversation(tenantID, conversationID string) ([]*SpaBooking, error) {
 	return s.repo.ListByConversation(tenantID, conversationID)
 }
