@@ -3,6 +3,7 @@ package storage
 import (
 	"database/sql"
 	"strings"
+	"time"
 
 	_ "github.com/lib/pq"
 )
@@ -30,9 +31,11 @@ func NewPostgres(databaseURL string) (*Postgres, error) {
 		return nil, err
 	}
 
-	// Set connection pool settings - keep low for serverless
-	db.SetMaxOpenConns(10)
-	db.SetMaxIdleConns(2)
+	// Connection pool settings
+	db.SetMaxOpenConns(15)
+	db.SetMaxIdleConns(10)
+	db.SetConnMaxLifetime(30 * time.Minute)
+	db.SetConnMaxIdleTime(5 * time.Minute)
 
 	return &Postgres{DB: db}, nil
 }

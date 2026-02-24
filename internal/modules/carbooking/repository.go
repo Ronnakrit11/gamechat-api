@@ -25,19 +25,29 @@ func (r *Repository) CreateBooking(b *CarBooking) error {
 	if b.Status == "" {
 		b.Status = "pending"
 	}
+
+	tx, err := r.db.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
 	dateStr := b.CreatedAt.Format("20060102")
 	var count int
-	r.db.DB.QueryRow(`SELECT COUNT(*)+1 FROM car_bookings WHERE tenant_id=$1`, b.TenantID).Scan(&count)
+	tx.QueryRow(`SELECT COUNT(*)+1 FROM car_bookings WHERE tenant_id=$1 FOR UPDATE`, b.TenantID).Scan(&count)
 	b.BookingNumber = fmt.Sprintf("BK-%s-%03d", dateStr, count)
 
-	_, err := r.db.DB.Exec(`INSERT INTO car_bookings (id,tenant_id,car_id,customer_id,booking_number,deposit,total_price,pickup_date,status,notes,created_by,created_at,updated_at) VALUES ($1,$2,$3,NULLIF($4,'')::uuid,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+	_, err = tx.Exec(`INSERT INTO car_bookings (id,tenant_id,car_id,customer_id,booking_number,deposit,total_price,pickup_date,status,notes,created_by,created_at,updated_at) VALUES ($1,$2,$3,NULLIF($4,'')::uuid,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		b.ID, b.TenantID, b.CarID, b.CustomerID, b.BookingNumber, b.Deposit, b.TotalPrice, b.PickupDate, b.Status, b.Notes, b.CreatedBy, b.CreatedAt, b.UpdatedAt)
 	if err != nil {
 		return err
 	}
-	// Update car status to reserved
-	r.db.DB.Exec(`UPDATE cars SET status='reserved', updated_at=NOW() WHERE tenant_id=$1 AND id=$2`, b.TenantID, b.CarID)
-	return nil
+
+	if _, err := tx.Exec(`UPDATE cars SET status='reserved', updated_at=NOW() WHERE tenant_id=$1 AND id=$2`, b.TenantID, b.CarID); err != nil {
+		return err
+	}
+
+	return tx.Commit()
 }
 
 func (r *Repository) ListBookings(tenantID, status string) ([]*CarBooking, error) {
@@ -79,25 +89,37 @@ func (r *Repository) GetBooking(tenantID, id string) (*CarBooking, error) {
 }
 
 func (r *Repository) UpdateBookingStatus(tenantID, id, status string) error {
-	// Get current booking
-	var carID, oldStatus string
-	r.db.DB.QueryRow(`SELECT car_id, status FROM car_bookings WHERE tenant_id=$1 AND id=$2`, tenantID, id).Scan(&carID, &oldStatus)
-
-	_, err := r.db.DB.Exec(`UPDATE car_bookings SET status=$1, updated_at=NOW() WHERE tenant_id=$2 AND id=$3`, status, tenantID, id)
+	tx, err := r.db.DB.Begin()
 	if err != nil {
 		return err
 	}
+	defer tx.Rollback()
 
-	// Update car status based on booking status
+	var carID string
+	if err := tx.QueryRow(`SELECT car_id FROM car_bookings WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenantID, id).Scan(&carID); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(`UPDATE car_bookings SET status=$1, updated_at=NOW() WHERE tenant_id=$2 AND id=$3`, status, tenantID, id); err != nil {
+		return err
+	}
+
+	var carStatus string
 	switch status {
 	case "completed":
-		r.db.DB.Exec(`UPDATE cars SET status='sold', updated_at=NOW() WHERE tenant_id=$1 AND id=$2`, tenantID, carID)
+		carStatus = "sold"
 	case "cancelled":
-		r.db.DB.Exec(`UPDATE cars SET status='available', updated_at=NOW() WHERE tenant_id=$1 AND id=$2`, tenantID, carID)
+		carStatus = "available"
 	case "confirmed":
-		r.db.DB.Exec(`UPDATE cars SET status='reserved', updated_at=NOW() WHERE tenant_id=$1 AND id=$2`, tenantID, carID)
+		carStatus = "reserved"
 	}
-	return nil
+	if carStatus != "" {
+		if _, err := tx.Exec(`UPDATE cars SET status=$1, updated_at=NOW() WHERE tenant_id=$2 AND id=$3`, carStatus, tenantID, carID); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
 }
 
 // ==================== Service Jobs ====================
@@ -109,26 +131,36 @@ func (r *Repository) CreateJob(j *ServiceJob) error {
 	if j.Status == "" {
 		j.Status = "pending"
 	}
+
+	tx, err := r.db.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
 	dateStr := j.CreatedAt.Format("20060102")
 	var count int
-	r.db.DB.QueryRow(`SELECT COUNT(*)+1 FROM service_jobs WHERE tenant_id=$1`, j.TenantID).Scan(&count)
+	tx.QueryRow(`SELECT COUNT(*)+1 FROM service_jobs WHERE tenant_id=$1 FOR UPDATE`, j.TenantID).Scan(&count)
 	j.JobNumber = fmt.Sprintf("SJ-%s-%03d", dateStr, count)
 
-	_, err := r.db.DB.Exec(`INSERT INTO service_jobs (id,tenant_id,car_id,customer_id,job_number,job_type,title,description,external_plate,external_brand,external_model,estimated_price,actual_price,status,started_at,completed_at,notes,created_by,created_at,updated_at) VALUES ($1,$2,NULLIF($3,'')::uuid,NULLIF($4,'')::uuid,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+	_, err = tx.Exec(`INSERT INTO service_jobs (id,tenant_id,car_id,customer_id,job_number,job_type,title,description,external_plate,external_brand,external_model,estimated_price,actual_price,status,started_at,completed_at,notes,created_by,created_at,updated_at) VALUES ($1,$2,NULLIF($3,'')::uuid,NULLIF($4,'')::uuid,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 		j.ID, j.TenantID, j.CarID, j.CustomerID, j.JobNumber, j.JobType, j.Title, j.Description, j.ExternalPlate, j.ExternalBrand, j.ExternalModel, j.EstimatedPrice, j.ActualPrice, j.Status, j.StartedAt, j.CompletedAt, j.Notes, j.CreatedBy, j.CreatedAt, j.UpdatedAt)
 	if err != nil {
 		return err
 	}
 
-	// Log initial status
-	r.db.DB.Exec(`INSERT INTO service_job_logs (id,job_id,status,note,created_by,created_at) VALUES ($1,$2,$3,$4,$5,$6)`,
-		uuid.New().String(), j.ID, j.Status, "สร้างงานใหม่", j.CreatedBy, j.CreatedAt)
-
-	// If car is ours, mark as service
-	if j.CarID != "" {
-		r.db.DB.Exec(`UPDATE cars SET status='service', updated_at=NOW() WHERE tenant_id=$1 AND id=$2`, j.TenantID, j.CarID)
+	if _, err := tx.Exec(`INSERT INTO service_job_logs (id,job_id,status,note,created_by,created_at) VALUES ($1,$2,$3,$4,$5,$6)`,
+		uuid.New().String(), j.ID, j.Status, "สร้างงานใหม่", j.CreatedBy, j.CreatedAt); err != nil {
+		return err
 	}
-	return nil
+
+	if j.CarID != "" {
+		if _, err := tx.Exec(`UPDATE cars SET status='service', updated_at=NOW() WHERE tenant_id=$1 AND id=$2`, j.TenantID, j.CarID); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
 }
 
 func (r *Repository) ListJobs(tenantID, status, jobType string) ([]*ServiceJob, error) {
@@ -198,6 +230,12 @@ func (r *Repository) GetJob(tenantID, id string) (*ServiceJob, error) {
 }
 
 func (r *Repository) UpdateJobStatus(tenantID, id, status, note, createdBy string) error {
+	tx, err := r.db.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
 	now := time.Now()
 	updates := "status=$1, updated_at=$2"
 	args := []interface{}{status, now}
@@ -216,76 +254,110 @@ func (r *Repository) UpdateJobStatus(tenantID, id, status, note, createdBy strin
 
 	args = append(args, tenantID, id)
 	query := fmt.Sprintf("UPDATE service_jobs SET %s WHERE tenant_id=$%d AND id=$%d", updates, idx, idx+1)
-	_, err := r.db.DB.Exec(query, args...)
-	if err != nil {
+	if _, err := tx.Exec(query, args...); err != nil {
 		return err
 	}
 
-	// Log status change
-	r.db.DB.Exec(`INSERT INTO service_job_logs (id,job_id,status,note,created_by,created_at) VALUES ($1,$2,$3,$4,$5,$6)`,
-		uuid.New().String(), id, status, note, createdBy, now)
+	if _, err := tx.Exec(`INSERT INTO service_job_logs (id,job_id,status,note,created_by,created_at) VALUES ($1,$2,$3,$4,$5,$6)`,
+		uuid.New().String(), id, status, note, createdBy, now); err != nil {
+		return err
+	}
 
-	// If completed/delivered and car is ours, set back to available
 	if status == "completed" || status == "delivered" {
 		var carID string
-		r.db.DB.QueryRow(`SELECT COALESCE(car_id::text,'') FROM service_jobs WHERE id=$1`, id).Scan(&carID)
+		tx.QueryRow(`SELECT COALESCE(car_id::text,'') FROM service_jobs WHERE id=$1`, id).Scan(&carID)
 		if carID != "" {
-			r.db.DB.Exec(`UPDATE cars SET status='available', updated_at=NOW() WHERE tenant_id=$1 AND id=$2`, tenantID, carID)
+			if _, err := tx.Exec(`UPDATE cars SET status='available', updated_at=NOW() WHERE tenant_id=$1 AND id=$2`, tenantID, carID); err != nil {
+				return err
+			}
 		}
 	}
-	return nil
+
+	return tx.Commit()
 }
 
 func (r *Repository) AddJobItem(tenantID string, item *ServiceJobItem) error {
 	item.ID = uuid.New().String()
 	item.TotalPrice = item.Quantity * item.UnitPrice
-	_, err := r.db.DB.Exec(`INSERT INTO service_job_items (id,job_id,part_id,part_name,quantity,unit_price,total_price,is_labor,created_at) VALUES ($1,$2,NULLIF($3,'')::uuid,$4,$5,$6,$7,$8,$9)`,
-		item.ID, item.JobID, item.PartID, item.PartName, item.Quantity, item.UnitPrice, item.TotalPrice, item.IsLabor, time.Now())
+
+	tx, err := r.db.DB.Begin()
 	if err != nil {
 		return err
 	}
+	defer tx.Rollback()
 
-	// Deduct part stock if it's a part (not labor)
-	if !item.IsLabor && item.PartID != "" {
-		r.db.DB.Exec(`UPDATE car_parts SET current_stock=current_stock-$1, updated_at=NOW() WHERE tenant_id=$2 AND id=$3`, item.Quantity, tenantID, item.PartID)
+	if _, err := tx.Exec(`INSERT INTO service_job_items (id,job_id,part_id,part_name,quantity,unit_price,total_price,is_labor,created_at) VALUES ($1,$2,NULLIF($3,'')::uuid,$4,$5,$6,$7,$8,$9)`,
+		item.ID, item.JobID, item.PartID, item.PartName, item.Quantity, item.UnitPrice, item.TotalPrice, item.IsLabor, time.Now()); err != nil {
+		return err
 	}
 
-	// Update actual_price on job
-	r.db.DB.Exec(`UPDATE service_jobs SET actual_price=(SELECT COALESCE(SUM(total_price),0) FROM service_job_items WHERE job_id=$1), updated_at=NOW() WHERE id=$1`, item.JobID)
-	return nil
+	if !item.IsLabor && item.PartID != "" {
+		if _, err := tx.Exec(`UPDATE car_parts SET current_stock=current_stock-$1, updated_at=NOW() WHERE tenant_id=$2 AND id=$3`, item.Quantity, tenantID, item.PartID); err != nil {
+			return err
+		}
+	}
+
+	if _, err := tx.Exec(`UPDATE service_jobs SET actual_price=(SELECT COALESCE(SUM(total_price),0) FROM service_job_items WHERE job_id=$1), updated_at=NOW() WHERE id=$1`, item.JobID); err != nil {
+		return err
+	}
+
+	return tx.Commit()
 }
 
 func (r *Repository) DeleteJobItem(tenantID, jobID, itemID string) error {
-	// Restore stock if needed
+	tx, err := r.db.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
 	var partID string
 	var qty float64
 	var isLabor bool
-	r.db.DB.QueryRow(`SELECT COALESCE(part_id::text,''),quantity,is_labor FROM service_job_items WHERE id=$1 AND job_id=$2`, itemID, jobID).Scan(&partID, &qty, &isLabor)
-	if !isLabor && partID != "" {
-		r.db.DB.Exec(`UPDATE car_parts SET current_stock=current_stock+$1, updated_at=NOW() WHERE tenant_id=$2 AND id=$3`, qty, tenantID, partID)
+	if err := tx.QueryRow(`SELECT COALESCE(part_id::text,''),quantity,is_labor FROM service_job_items WHERE id=$1 AND job_id=$2`, itemID, jobID).Scan(&partID, &qty, &isLabor); err != nil {
+		return err
 	}
 
-	r.db.DB.Exec(`DELETE FROM service_job_items WHERE id=$1 AND job_id=$2`, itemID, jobID)
-	// Recalc actual_price
-	r.db.DB.Exec(`UPDATE service_jobs SET actual_price=(SELECT COALESCE(SUM(total_price),0) FROM service_job_items WHERE job_id=$1), updated_at=NOW() WHERE id=$1`, jobID)
-	return nil
+	if !isLabor && partID != "" {
+		if _, err := tx.Exec(`UPDATE car_parts SET current_stock=current_stock+$1, updated_at=NOW() WHERE tenant_id=$2 AND id=$3`, qty, tenantID, partID); err != nil {
+			return err
+		}
+	}
+
+	if _, err := tx.Exec(`DELETE FROM service_job_items WHERE id=$1 AND job_id=$2`, itemID, jobID); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(`UPDATE service_jobs SET actual_price=(SELECT COALESCE(SUM(total_price),0) FROM service_job_items WHERE job_id=$1), updated_at=NOW() WHERE id=$1`, jobID); err != nil {
+		return err
+	}
+
+	return tx.Commit()
 }
 
 // ==================== Dashboard ====================
 
 func (r *Repository) GetDashboard(tenantID string) (*CarDashboard, error) {
 	d := &CarDashboard{}
-
-	r.db.DB.QueryRow(`SELECT COUNT(*) FROM cars WHERE tenant_id=$1`, tenantID).Scan(&d.TotalCars)
-	r.db.DB.QueryRow(`SELECT COUNT(*) FROM cars WHERE tenant_id=$1 AND status='available'`, tenantID).Scan(&d.AvailableCars)
-	r.db.DB.QueryRow(`SELECT COUNT(*) FROM cars WHERE tenant_id=$1 AND status='reserved'`, tenantID).Scan(&d.ReservedCars)
-	r.db.DB.QueryRow(`SELECT COUNT(*) FROM cars WHERE tenant_id=$1 AND status='sold'`, tenantID).Scan(&d.SoldCars)
-	r.db.DB.QueryRow(`SELECT COUNT(*) FROM cars WHERE tenant_id=$1 AND status='service'`, tenantID).Scan(&d.ServiceCars)
-	r.db.DB.QueryRow(`SELECT COUNT(*) FROM car_bookings WHERE tenant_id=$1 AND status IN ('pending','confirmed')`, tenantID).Scan(&d.PendingBookings)
-	r.db.DB.QueryRow(`SELECT COUNT(*) FROM service_jobs WHERE tenant_id=$1 AND status IN ('pending','in_progress','waiting_parts')`, tenantID).Scan(&d.ActiveJobs)
-	r.db.DB.QueryRow(`SELECT COALESCE(SUM(current_stock * cost_price),0) FROM car_parts WHERE tenant_id=$1`, tenantID).Scan(&d.TotalPartsValue)
-	r.db.DB.QueryRow(`SELECT COUNT(*) FROM car_parts WHERE tenant_id=$1 AND current_stock <= min_stock AND is_active=true`, tenantID).Scan(&d.LowStockParts)
-	r.db.DB.QueryRow(`SELECT COUNT(*) FROM car_customers WHERE tenant_id=$1`, tenantID).Scan(&d.TotalCustomers)
-
+	query := `
+		SELECT
+			(SELECT COUNT(*) FROM cars WHERE tenant_id=$1),
+			(SELECT COUNT(*) FROM cars WHERE tenant_id=$1 AND status='available'),
+			(SELECT COUNT(*) FROM cars WHERE tenant_id=$1 AND status='reserved'),
+			(SELECT COUNT(*) FROM cars WHERE tenant_id=$1 AND status='sold'),
+			(SELECT COUNT(*) FROM cars WHERE tenant_id=$1 AND status='service'),
+			(SELECT COUNT(*) FROM car_bookings WHERE tenant_id=$1 AND status IN ('pending','confirmed')),
+			(SELECT COUNT(*) FROM service_jobs WHERE tenant_id=$1 AND status IN ('pending','in_progress','waiting_parts')),
+			(SELECT COALESCE(SUM(current_stock * cost_price),0) FROM car_parts WHERE tenant_id=$1),
+			(SELECT COUNT(*) FROM car_parts WHERE tenant_id=$1 AND current_stock <= min_stock AND is_active=true),
+			(SELECT COUNT(*) FROM car_customers WHERE tenant_id=$1)
+	`
+	err := r.db.DB.QueryRow(query, tenantID).Scan(
+		&d.TotalCars, &d.AvailableCars, &d.ReservedCars, &d.SoldCars, &d.ServiceCars,
+		&d.PendingBookings, &d.ActiveJobs, &d.TotalPartsValue, &d.LowStockParts, &d.TotalCustomers,
+	)
+	if err != nil {
+		return nil, err
+	}
 	return d, nil
 }

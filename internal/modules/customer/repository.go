@@ -259,11 +259,15 @@ func (r *Repository) ListActivities(tenantID, customerID, actType string) ([]*Ac
 func (r *Repository) GetDashboard(tenantID string) (*DashboardStats, error) {
 	stats := &DashboardStats{}
 
-	r.db.DB.QueryRow(`SELECT COUNT(*) FROM crm_customers WHERE tenant_id=$1 AND is_active=true`, tenantID).Scan(&stats.TotalCustomers)
-	r.db.DB.QueryRow(`SELECT COUNT(*) FROM crm_customers WHERE tenant_id=$1 AND created_at >= date_trunc('month', CURRENT_DATE)`, tenantID).Scan(&stats.NewThisMonth)
-	r.db.DB.QueryRow(`SELECT COUNT(*) FROM crm_customers WHERE tenant_id=$1 AND last_visit_at >= date_trunc('month', CURRENT_DATE)`, tenantID).Scan(&stats.ActiveThisMonth)
-	r.db.DB.QueryRow(`SELECT COALESCE(SUM(total_spent),0) FROM crm_customers WHERE tenant_id=$1`, tenantID).Scan(&stats.TotalRevenue)
-	r.db.DB.QueryRow(`SELECT COALESCE(AVG(lifetime_value),0) FROM crm_customers WHERE tenant_id=$1 AND total_visits>0`, tenantID).Scan(&stats.AvgLifetimeValue)
+	r.db.DB.QueryRow(`SELECT
+		COUNT(*) FILTER (WHERE is_active=true),
+		COUNT(*) FILTER (WHERE created_at >= date_trunc('month', CURRENT_DATE)),
+		COUNT(*) FILTER (WHERE last_visit_at >= date_trunc('month', CURRENT_DATE)),
+		COALESCE(SUM(total_spent),0),
+		COALESCE(AVG(lifetime_value) FILTER (WHERE total_visits>0),0)
+		FROM crm_customers WHERE tenant_id=$1`, tenantID).Scan(
+		&stats.TotalCustomers, &stats.NewThisMonth, &stats.ActiveThisMonth,
+		&stats.TotalRevenue, &stats.AvgLifetimeValue)
 
 	// Top customers by lifetime value
 	topRows, _ := r.db.DB.Query(`SELECT id, tenant_id, code, first_name, last_name, email, phone, '', '',

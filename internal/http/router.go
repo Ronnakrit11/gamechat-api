@@ -136,7 +136,8 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 			return c.Status(403).JSON(fiber.Map{"error": "url domain not allowed"})
 		}
 
-		resp, err := nethttp.Get(imageURL)
+		httpClient := &nethttp.Client{Timeout: 10 * time.Second}
+		resp, err := httpClient.Get(imageURL)
 		if err != nil {
 			return c.Status(502).JSON(fiber.Map{"error": "failed to fetch image"})
 		}

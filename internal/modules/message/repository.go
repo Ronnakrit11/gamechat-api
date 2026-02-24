@@ -39,6 +39,7 @@ func (r *Repository) List(tenantID, conversationID string) ([]*Message, error) {
 		JOIN conversations c ON m.conversation_id = c.id
 		WHERE m.conversation_id = $1 AND c.tenant_id = $2
 		ORDER BY m.created_at ASC
+		LIMIT 1000
 	`
 
 	rows, err := r.db.DB.Query(query, conversationID, tenantID)

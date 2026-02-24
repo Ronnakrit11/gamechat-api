@@ -1,6 +1,7 @@
 package inbox
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/lib/pq"
@@ -140,7 +141,7 @@ func (r *Repository) ListForAdmin(tenantID string, lineAccountIDs, wasenderAccou
 		return []*Conversation{}, nil
 	}
 
-	query += ` ORDER BY COALESCE(c.last_message_at, c.created_at) DESC`
+	query += ` ORDER BY COALESCE(c.last_message_at, c.created_at) DESC LIMIT 500`
 
 	rows, err := r.db.DB.Query(query, args...)
 	if err != nil {
@@ -175,7 +176,7 @@ func (r *Repository) ListForAdmin(tenantID string, lineAccountIDs, wasenderAccou
 }
 
 func itoa(i int) string {
-	return string(rune('0' + i))
+	return strconv.Itoa(i)
 }
 
 func joinStrings(strs []string, sep string) string {
@@ -234,11 +235,11 @@ func (r *Repository) ListByUserID(userID, status string) ([]*Conversation, error
 	argIndex := 2
 
 	if status != "" {
-		query += ` AND c.status = $` + string(rune('0'+argIndex))
+		query += ` AND c.status = $` + itoa(argIndex)
 		args = append(args, status)
 	}
 
-	query += ` ORDER BY COALESCE(c.last_message_at, c.created_at) DESC`
+	query += ` ORDER BY COALESCE(c.last_message_at, c.created_at) DESC LIMIT 500`
 
 	rows, err := r.db.DB.Query(query, args...)
 	if err != nil {
@@ -311,17 +312,17 @@ func (r *Repository) List(tenantID, status, lineAccountID string) ([]*Conversati
 	argIndex := 2
 
 	if status != "" {
-		query += ` AND c.status = $` + string(rune('0'+argIndex))
+		query += ` AND c.status = $` + itoa(argIndex)
 		args = append(args, status)
 		argIndex++
 	}
 
 	if lineAccountID != "" {
-		query += ` AND c.line_account_id = $` + string(rune('0'+argIndex))
+		query += ` AND c.line_account_id = $` + itoa(argIndex)
 		args = append(args, lineAccountID)
 	}
 
-	query += ` ORDER BY COALESCE(c.last_message_at, c.created_at) DESC`
+	query += ` ORDER BY COALESCE(c.last_message_at, c.created_at) DESC LIMIT 500`
 
 	rows, err := r.db.DB.Query(query, args...)
 	if err != nil {
