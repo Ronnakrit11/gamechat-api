@@ -33,6 +33,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/channel/wasender"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/whatsapp"
 	"github.com/ronnakrit/chat-api/internal/modules/clinicservice"
+	"github.com/ronnakrit/chat-api/internal/modules/examinationroom"
 	"github.com/ronnakrit/chat-api/internal/modules/companyinfo"
 	"github.com/ronnakrit/chat-api/internal/modules/coursebundle"
 	"github.com/ronnakrit/chat-api/internal/modules/customer"
@@ -716,6 +717,18 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	clinicServiceGroup.Get("/:id", clinicServiceHandler.Get)
 	clinicServiceGroup.Put("/:id", clinicServiceHandler.Update)
 	clinicServiceGroup.Delete("/:id", clinicServiceHandler.Delete)
+
+	// Examination Room routes
+	examinationRoomRepo := examinationroom.NewRepository(db)
+	examinationRoomSvc := examinationroom.NewService(examinationRoomRepo)
+	examinationRoomHandler := examinationroom.NewHandler(examinationRoomSvc)
+
+	examinationRoomGroup := api.Group("/examination-rooms", middleware.Protected(cfg.JWTSecret))
+	examinationRoomGroup.Get("/", examinationRoomHandler.List)
+	examinationRoomGroup.Post("/", examinationRoomHandler.Create)
+	examinationRoomGroup.Get("/:id", examinationRoomHandler.Get)
+	examinationRoomGroup.Put("/:id", examinationRoomHandler.Update)
+	examinationRoomGroup.Delete("/:id", examinationRoomHandler.Delete)
 
 	// Appointment routes
 	appointmentRepo := appointment.NewRepository(db)
