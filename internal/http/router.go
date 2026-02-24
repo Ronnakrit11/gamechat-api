@@ -32,6 +32,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/channel/waha"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/wasender"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/whatsapp"
+	"github.com/ronnakrit/chat-api/internal/modules/clinic"
 	"github.com/ronnakrit/chat-api/internal/modules/clinicservice"
 	"github.com/ronnakrit/chat-api/internal/modules/companyinfo"
 	"github.com/ronnakrit/chat-api/internal/modules/coursebundle"
@@ -693,6 +694,24 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 
 	// Patient lookup by conversation (used in chat panel)
 	inboxGroup.Get("/:id/patient", patientHandler.GetByConversation)
+
+	// Clinic (Branch) routes
+	clinicRepo := clinic.NewRepository(db)
+	clinicService := clinic.NewService(clinicRepo)
+	clinicHandler := clinic.NewHandler(clinicService)
+
+	clinicGroup := api.Group("/clinics", middleware.Protected(cfg.JWTSecret))
+	clinicGroup.Get("/", clinicHandler.List)
+	clinicGroup.Post("/", clinicHandler.Create)
+	clinicGroup.Get("/:id", clinicHandler.Get)
+	clinicGroup.Put("/:id", clinicHandler.Update)
+	clinicGroup.Delete("/:id", clinicHandler.Delete)
+	clinicGroup.Get("/:id/doctors", clinicHandler.ListDoctors)
+	clinicGroup.Post("/:id/doctors/:doctorId", clinicHandler.AddDoctor)
+	clinicGroup.Delete("/:id/doctors/:doctorId", clinicHandler.RemoveDoctor)
+	clinicGroup.Get("/:id/patients", clinicHandler.ListPatients)
+	clinicGroup.Post("/:id/patients/:patientId", clinicHandler.AddPatient)
+	clinicGroup.Delete("/:id/patients/:patientId", clinicHandler.RemovePatient)
 
 	// Doctor routes
 	doctorRepo := doctor.NewRepository(db)

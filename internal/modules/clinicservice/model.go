@@ -5,6 +5,7 @@ import "time"
 type ClinicService struct {
 	ID              string    `json:"id"`
 	TenantID        string    `json:"tenantId"`
+	ClinicID        string    `json:"clinicId"`
 	Name            string    `json:"name"`
 	Description     string    `json:"description"`
 	Category        string    `json:"category"`

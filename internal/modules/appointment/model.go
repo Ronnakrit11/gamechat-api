@@ -5,6 +5,7 @@ import "time"
 type Appointment struct {
 	ID              string    `json:"id"`
 	TenantID        string    `json:"tenantId"`
+	ClinicID        string    `json:"clinicId"`
 	PatientID       string    `json:"patientId"`
 	DoctorID        string    `json:"doctorId"`
 	ServiceID       string    `json:"serviceId"`
