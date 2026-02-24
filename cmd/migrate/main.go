@@ -131,6 +131,23 @@ DO $$ BEGIN
 END $$;
 `,
 		},
+		{
+			name: "spa_branches table",
+			query: `
+CREATE TABLE IF NOT EXISTS spa_branches (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id),
+    name VARCHAR(255) NOT NULL,
+    address TEXT DEFAULT '',
+    phone VARCHAR(50) DEFAULT '',
+    logo_url TEXT DEFAULT '',
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_spa_branches_tenant ON spa_branches(tenant_id);
+`,
+		},
 	}
 
 	for _, m := range queries {
