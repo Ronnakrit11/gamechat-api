@@ -287,14 +287,22 @@ func (s *Service) SendGreeting(lineAccountID, customerID, conversationID string)
 	}
 
 	// Create flow session so we can track which node the customer is at
-	session := &FlowSession{
-		ID:             uuid.New().String(),
-		ConversationID: conversationID,
-		CurrentNodeID:  nil, // root level
-		GreetingID:     g.ID,
-	}
-	if err := s.nodeRepo.UpsertSession(session); err != nil {
-		log.Printf("[Greeting] Failed to create flow session: %v", err)
+	// But first check if a booking flow session was created concurrently — don't overwrite it
+	latestSession, _ := s.nodeRepo.GetSession(conversationID)
+	if latestSession != nil && latestSession.BookingContext != nil && latestSession.BookingContext.Step != "" {
+		log.Printf("[Greeting] Skipping session create — booking flow already active for conversation %s", conversationID)
+	} else if latestSession != nil && latestSession.CurrentNodeID != nil {
+		log.Printf("[Greeting] Skipping session create — flow session with active node exists for conversation %s", conversationID)
+	} else {
+		session := &FlowSession{
+			ID:             uuid.New().String(),
+			ConversationID: conversationID,
+			CurrentNodeID:  nil, // root level
+			GreetingID:     g.ID,
+		}
+		if err := s.nodeRepo.UpsertSession(session); err != nil {
+			log.Printf("[Greeting] Failed to create flow session: %v", err)
+		}
 	}
 
 	log.Printf("[Greeting] Sent greeting to customer %s (%s) on LINE account %s", customerID, customerName, lineAccountID)
@@ -384,7 +392,10 @@ func (s *Service) HandleFlowReply(lineAccountID, customerID, conversationID, mes
 		return true
 	}
 
-	log.Printf("[GreetingFlow] Session found for conversation %s: greetingID=%s, currentNodeID=%v", conversationID, session.GreetingID, session.CurrentNodeID)
+	log.Printf("[GreetingFlow] Session found for conversation %s: greetingID=%s, currentNodeID=%v, hasBookingCtx=%v", conversationID, session.GreetingID, session.CurrentNodeID, session.BookingContext != nil)
+	if session.BookingContext != nil {
+		log.Printf("[GreetingFlow] BookingContext: step=%s, nodeID=%s, date=%s", session.BookingContext.Step, session.BookingContext.NodeID, session.BookingContext.Date)
+	}
 
 	// If already in a booking flow — continue it
 	if session.BookingContext != nil && session.BookingContext.Step != "" && session.CurrentNodeID != nil {
@@ -393,6 +404,11 @@ func (s *Service) HandleFlowReply(lineAccountID, customerID, conversationID, mes
 			log.Printf("[GreetingFlow] Continuing booking flow for conversation %s at step %s", conversationID, session.BookingContext.Step)
 			go s.handleBookingNode(lineAccountID, customerID, conversationID, messageText, currentNode, session)
 			return true
+		}
+		if nodeErr != nil {
+			log.Printf("[GreetingFlow] Failed to get current node %s: %v", *session.CurrentNodeID, nodeErr)
+		} else {
+			log.Printf("[GreetingFlow] Current node %s type=%s (not book_appointment)", currentNode.ID, currentNode.NodeType)
 		}
 	}
 
@@ -794,6 +810,12 @@ func (s *Service) handleCapturedResponse(lineAccountID, customerID, conversation
 
 // handleBookingNode handles multi-step booking flow for node_type="book_appointment"
 func (s *Service) handleBookingNode(lineAccountID, customerID, conversationID, messageText string, node *FlowNode, session *FlowSession) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[BookingNode] PANIC recovered: %v", r)
+		}
+	}()
+	log.Printf("[BookingNode] handleBookingNode called: conversation=%s, msg='%s', nodeID=%s, bookingType=%s", conversationID, messageText, node.ID, node.BookingType)
 	if s.bookingService == nil {
 		log.Printf("[BookingNode] booking service not configured")
 		return
@@ -850,16 +872,20 @@ func (s *Service) handleBookingNode(lineAccountID, customerID, conversationID, m
 	case "ask_slot":
 		// Parse date from customer reply
 		dateStr := strings.TrimSpace(messageText)
+		log.Printf("[BookingNode] ask_slot: received date input '%s'", dateStr)
 		date, parseErr := time.ParseInLocation("2006-01-02", dateStr, loc)
 		if parseErr != nil {
+			log.Printf("[BookingNode] ask_slot: date parse error: %v", parseErr)
 			sendAndSave("❌ รูปแบบวันที่ไม่ถูกต้อง กรุณาระบุในรูปแบบ YYYY-MM-DD เช่น 2026-03-15", nil)
 			return
 		}
 		if date.Before(time.Now().In(loc).Truncate(24 * time.Hour)) {
+			log.Printf("[BookingNode] ask_slot: date is in the past")
 			sendAndSave("❌ ไม่สามารถจองวันที่ผ่านมาแล้ว กรุณาเลือกวันที่ในอนาคต", nil)
 			return
 		}
 
+		log.Printf("[BookingNode] ask_slot: fetching free slots for tenant=%s date=%s", tenantID, dateStr)
 		slots, slotsErr := s.bookingService.GetFreeSlots(tenantID, date)
 		if slotsErr != nil || len(slots) == 0 {
 			sendAndSave(fmt.Sprintf("😔 ไม่มีคิวว่างในวันที่ %s กรุณาเลือกวันอื่น", dateStr), nil)
