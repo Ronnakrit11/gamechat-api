@@ -259,17 +259,17 @@ func (r *NodeRepository) GetSession(conversationID string) (*FlowSession, error)
 }
 
 func (r *NodeRepository) UpsertSession(s *FlowSession) error {
-	ctxJSON := []byte("{}")
+	ctxJSON := "{}"
 	if s.BookingContext != nil {
 		if b, err := json.Marshal(s.BookingContext); err == nil {
-			ctxJSON = b
+			ctxJSON = string(b)
 		}
 	}
 	query := `
 		INSERT INTO greeting_flow_sessions (id, conversation_id, current_node_id, greeting_id, booking_context)
-		VALUES ($1, $2, $3, $4, $5)
+		VALUES ($1, $2, $3, $4, $5::jsonb)
 		ON CONFLICT (conversation_id)
-		DO UPDATE SET current_node_id = $3, greeting_id = $4, booking_context = $5, updated_at = NOW()
+		DO UPDATE SET current_node_id = $3, greeting_id = $4, booking_context = $5::jsonb, updated_at = NOW()
 	`
 	_, err := r.db.DB.Exec(query, s.ID, s.ConversationID, s.CurrentNodeID, s.GreetingID, ctxJSON)
 	return err
