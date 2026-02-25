@@ -229,6 +229,33 @@ func (h *Handler) GetCalendarEvents(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"events": events})
 }
 
+// GET /api/public/free-slots?tenantId=xxx&date=2026-03-01 (no auth)
+func (h *Handler) GetPublicFreeSlots(c *fiber.Ctx) error {
+	tenantID := c.Query("tenantId")
+	if tenantID == "" {
+		return c.Status(400).JSON(fiber.Map{"error": "tenantId is required"})
+	}
+
+	dateStr := c.Query("date")
+	if dateStr == "" {
+		return c.Status(400).JSON(fiber.Map{"error": "date is required"})
+	}
+
+	date, err := time.Parse("2006-01-02", dateStr)
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "invalid date format (use YYYY-MM-DD)"})
+	}
+
+	slots, err := h.service.GetFreeSlots(tenantID, date)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	if slots == nil {
+		slots = []FreeSlot{}
+	}
+	return c.JSON(fiber.Map{"slots": slots})
+}
+
 // GET /api/bookings/free-slots
 func (h *Handler) GetFreeSlots(c *fiber.Ctx) error {
 	tenantID := middleware.GetTenantID(c)

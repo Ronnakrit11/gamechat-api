@@ -150,6 +150,7 @@ type CreateNodeRequest struct {
 	CaptureResponse bool         `json:"captureResponse"`
 	UseAiReply      bool         `json:"useAiReply"`
 	NodeType        string       `json:"nodeType"`
+	BookingType     string       `json:"bookingType"`
 	MessageText     string       `json:"messageText"`
 	ImageURL        string       `json:"imageUrl"`
 	QuickReplies    []string     `json:"quickReplies"`
@@ -164,6 +165,7 @@ type UpdateNodeRequest struct {
 	CaptureResponse bool         `json:"captureResponse"`
 	UseAiReply      bool         `json:"useAiReply"`
 	NodeType        string       `json:"nodeType"`
+	BookingType     string       `json:"bookingType"`
 	MessageText     string       `json:"messageText"`
 	ImageURL        string       `json:"imageUrl"`
 	QuickReplies    []string     `json:"quickReplies"`
@@ -203,6 +205,7 @@ func (h *Handler) CreateNode(c *fiber.Ctx) error {
 		CaptureResponse: req.CaptureResponse,
 		UseAiReply:      req.UseAiReply,
 		NodeType:        req.NodeType,
+		BookingType:     req.BookingType,
 		MessageText:     req.MessageText,
 		ImageURL:        req.ImageURL,
 		QuickReplies:    QuickReplies(req.QuickReplies),
@@ -238,6 +241,7 @@ func (h *Handler) UpdateNode(c *fiber.Ctx) error {
 		CaptureResponse: req.CaptureResponse,
 		UseAiReply:      req.UseAiReply,
 		NodeType:        req.NodeType,
+		BookingType:     req.BookingType,
 		MessageText:     req.MessageText,
 		ImageURL:        req.ImageURL,
 		QuickReplies:    QuickReplies(req.QuickReplies),

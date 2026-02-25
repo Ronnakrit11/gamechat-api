@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/ronnakrit/chat-api/internal/modules/aiknowledge"
+	"github.com/ronnakrit/chat-api/internal/modules/booking"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/line"
 	"github.com/ronnakrit/chat-api/internal/modules/message"
 	"github.com/ronnakrit/chat-api/internal/modules/telegramnotify"
@@ -29,6 +30,11 @@ type Service struct {
 	telegramNotify     *telegramnotify.Service
 	aiKnowledgeService *aiknowledge.Service
 	openaiApiKey       string
+	bookingService     *booking.Service
+}
+
+func (s *Service) SetBookingService(svc *booking.Service) {
+	s.bookingService = svc
 }
 
 func NewService(repo *Repository, nodeRepo *NodeRepository, lineService *line.Service, messageRepo *message.Repository, hub *realtime.Hub) *Service {
@@ -325,11 +331,70 @@ func (s *Service) DeleteNode(id string) error {
 func (s *Service) HandleFlowReply(lineAccountID, customerID, conversationID, messageText string) bool {
 	session, err := s.nodeRepo.GetSession(conversationID)
 	if err != nil {
-		log.Printf("[GreetingFlow] No session for conversation %s: %v", conversationID, err)
-		return false // no active session
+		// No session — but check if there's an active greeting with root children matching this trigger
+		// This handles the case where session was deleted (e.g. after unmatched message or cooldown)
+		// but customer is pressing a quick reply button from the greeting message
+		g, gErr := s.repo.GetActiveForLineAccount(lineAccountID)
+		if gErr != nil {
+			return false
+		}
+		rootChildren, rcErr := s.nodeRepo.GetRootChildren(g.ID)
+		if rcErr != nil || len(rootChildren) == 0 {
+			return false
+		}
+		var matched *FlowNode
+		for _, child := range rootChildren {
+			if strings.EqualFold(strings.TrimSpace(child.TriggerText), strings.TrimSpace(messageText)) {
+				matched = child
+				break
+			}
+		}
+		if matched == nil {
+			return false
+		}
+		// Re-create session and process the matched node
+		log.Printf("[GreetingFlow] No session but trigger '%s' matched root child %s — re-creating session", messageText, matched.ID)
+		session = &FlowSession{
+			ID:             uuid.New().String(),
+			ConversationID: conversationID,
+			GreetingID:     g.ID,
+		}
+		s.nodeRepo.UpsertSession(session)
+
+		if matched.NodeType == "book_appointment" {
+			session.CurrentNodeID = &matched.ID
+			s.nodeRepo.UpsertSession(session)
+			go s.handleBookingNode(lineAccountID, customerID, conversationID, messageText, matched, session)
+			return true
+		}
+
+		targetNode := matched
+		if matched.GoToNodeID != nil && *matched.GoToNodeID != "" {
+			if jumpNode, jErr := s.nodeRepo.GetNode(*matched.GoToNodeID); jErr == nil {
+				targetNode = jumpNode
+			}
+		}
+		go func() {
+			if err := s.sendNodeMessage(lineAccountID, customerID, conversationID, targetNode); err != nil {
+				log.Printf("[GreetingFlow] Failed to send node %s: %v", targetNode.ID, err)
+			}
+			session.CurrentNodeID = &targetNode.ID
+			s.nodeRepo.UpsertSession(session)
+		}()
+		return true
 	}
 
 	log.Printf("[GreetingFlow] Session found for conversation %s: greetingID=%s, currentNodeID=%v", conversationID, session.GreetingID, session.CurrentNodeID)
+
+	// If already in a booking flow — continue it
+	if session.BookingContext != nil && session.BookingContext.Step != "" && session.CurrentNodeID != nil {
+		currentNode, nodeErr := s.nodeRepo.GetNode(*session.CurrentNodeID)
+		if nodeErr == nil && currentNode.NodeType == "book_appointment" {
+			log.Printf("[GreetingFlow] Continuing booking flow for conversation %s at step %s", conversationID, session.BookingContext.Step)
+			go s.handleBookingNode(lineAccountID, customerID, conversationID, messageText, currentNode, session)
+			return true
+		}
+	}
 
 	// Get candidate child nodes
 	var children []*FlowNode
@@ -419,6 +484,14 @@ func (s *Service) HandleFlowReply(lineAccountID, customerID, conversationID, mes
 	}
 
 	log.Printf("[GreetingFlow] Matched node %s (type=%s) for trigger '%s'", matched.ID, matched.NodeType, messageText)
+
+	// If matched node is a booking node — start booking flow
+	if matched.NodeType == "book_appointment" {
+		session.CurrentNodeID = &matched.ID
+		s.nodeRepo.UpsertSession(session)
+		go s.handleBookingNode(lineAccountID, customerID, conversationID, messageText, matched, session)
+		return true
+	}
 
 	// If matched node has useAiReply — show its own message and stay on this node
 	// (don't jump to goToNodeId yet; the jump happens after AI replies in handleAiReply)
@@ -717,6 +790,170 @@ func (s *Service) handleCapturedResponse(lineAccountID, customerID, conversation
 	}
 
 	log.Printf("[GreetingFlow] Captured response on node %s, session already deleted", currentNode.ID)
+}
+
+// handleBookingNode handles multi-step booking flow for node_type="book_appointment"
+func (s *Service) handleBookingNode(lineAccountID, customerID, conversationID, messageText string, node *FlowNode, session *FlowSession) {
+	if s.bookingService == nil {
+		log.Printf("[BookingNode] booking service not configured")
+		return
+	}
+
+	account, err := s.lineService.GetByIDWithSecret(lineAccountID)
+	if err != nil {
+		log.Printf("[BookingNode] failed to get LINE account: %v", err)
+		return
+	}
+	client := line.NewClient(account.AccessToken)
+	tenantID := account.TenantID
+	loc, _ := time.LoadLocation("Asia/Bangkok")
+
+	// Initialize or load booking context
+	bc := &BookingContext{BookingType: node.BookingType, NodeID: node.ID}
+	if session.BookingContext != nil && session.BookingContext.NodeID == node.ID {
+		bc = session.BookingContext
+	} else {
+		bc.Step = "ask_date"
+	}
+
+	sendAndSave := func(text string, quickReplies []string) {
+		if len(quickReplies) > 0 {
+			client.PushMessageWithQuickReply(customerID, text, quickReplies)
+		} else {
+			client.PushMessage(customerID, text)
+		}
+		now := time.Now()
+		msg := &message.Message{
+			ID: uuid.New().String(), ConversationID: conversationID,
+			Content: text, Sender: "agent", Status: "sent", Timestamp: now,
+		}
+		s.messageRepo.Create(msg)
+		s.hub.BroadcastToTenant(tenantID, realtime.Message{
+			Type:    "new_message",
+			Payload: map[string]interface{}{"conversationId": conversationID, "message": msg},
+		})
+	}
+
+	saveSession := func() {
+		session.BookingContext = bc
+		if err := s.nodeRepo.UpsertSession(session); err != nil {
+			log.Printf("[BookingNode] failed to save session: %v", err)
+		}
+	}
+
+	switch bc.Step {
+	case "ask_date":
+		sendAndSave("📅 กรุณาระบุวันที่ต้องการนัด (เช่น 2026-03-15)", nil)
+		bc.Step = "ask_slot"
+		saveSession()
+
+	case "ask_slot":
+		// Parse date from customer reply
+		dateStr := strings.TrimSpace(messageText)
+		date, parseErr := time.ParseInLocation("2006-01-02", dateStr, loc)
+		if parseErr != nil {
+			sendAndSave("❌ รูปแบบวันที่ไม่ถูกต้อง กรุณาระบุในรูปแบบ YYYY-MM-DD เช่น 2026-03-15", nil)
+			return
+		}
+		if date.Before(time.Now().In(loc).Truncate(24 * time.Hour)) {
+			sendAndSave("❌ ไม่สามารถจองวันที่ผ่านมาแล้ว กรุณาเลือกวันที่ในอนาคต", nil)
+			return
+		}
+
+		slots, slotsErr := s.bookingService.GetFreeSlots(tenantID, date)
+		if slotsErr != nil || len(slots) == 0 {
+			sendAndSave(fmt.Sprintf("😔 ไม่มีคิวว่างในวันที่ %s กรุณาเลือกวันอื่น", dateStr), nil)
+			bc.Step = "ask_slot"
+			saveSession()
+			return
+		}
+
+		bc.Date = dateStr
+		bc.Step = "ask_name"
+
+		// Build quick replies for slots
+		var slotLabels []string
+		for _, sl := range slots {
+			label := sl.StartTime.In(loc).Format("15:04") + "-" + sl.EndTime.In(loc).Format("15:04")
+			slotLabels = append(slotLabels, label)
+			if len(slotLabels) >= 10 {
+				break
+			}
+		}
+
+		bc.Step = "confirm_slot"
+		saveSession()
+		sendAndSave(fmt.Sprintf("🕐 คิวว่างในวันที่ %s\nกรุณาเลือกเวลา:", dateStr), slotLabels)
+
+	case "confirm_slot":
+		// Parse slot from customer reply (format HH:MM-HH:MM)
+		parts := strings.Split(strings.TrimSpace(messageText), "-")
+		if len(parts) != 2 {
+			sendAndSave("❌ กรุณาเลือกเวลาจากตัวเลือกที่มี", nil)
+			return
+		}
+		bc.SlotStart = strings.TrimSpace(parts[0])
+		bc.SlotEnd = strings.TrimSpace(parts[1])
+		bc.Step = "ask_name"
+		saveSession()
+		sendAndSave("👤 กรุณาระบุชื่อ-นามสกุล ผู้ที่ต้องการนัด", nil)
+
+	case "ask_name":
+		bc.Name = strings.TrimSpace(messageText)
+		if bc.Name == "" {
+			sendAndSave("❌ กรุณาระบุชื่อ-นามสกุล", nil)
+			return
+		}
+		bc.Step = "ask_phone"
+		saveSession()
+		sendAndSave("📱 กรุณาระบุเบอร์โทรศัพท์", nil)
+
+	case "ask_phone":
+		bc.Phone = strings.TrimSpace(messageText)
+		if bc.Phone == "" {
+			sendAndSave("❌ กรุณาระบุเบอร์โทรศัพท์", nil)
+			return
+		}
+
+		// Create booking
+		startStr := bc.Date + "T" + bc.SlotStart + ":00"
+		endStr := bc.Date + "T" + bc.SlotEnd + ":00"
+		startTime, _ := time.ParseInLocation("2006-01-02T15:04:05", startStr, loc)
+		endTime, _ := time.ParseInLocation("2006-01-02T15:04:05", endStr, loc)
+
+		b := &booking.Booking{
+			TenantID:       tenantID,
+			ConversationID: conversationID,
+			Title:          "นัดหมาย: " + bc.Name,
+			Description:    "จองผ่าน LINE Bot",
+			CustomerName:   bc.Name,
+			CustomerPhone:  bc.Phone,
+			StartTime:      startTime,
+			EndTime:        endTime,
+			ChannelType:    "line",
+			ChannelName:    account.Name,
+			Status:         "confirmed",
+		}
+
+		if createErr := s.bookingService.CreateBooking(tenantID, b); createErr != nil {
+			log.Printf("[BookingNode] Failed to create booking: %v", createErr)
+			sendAndSave("❌ เกิดข้อผิดพลาดในการจอง กรุณาลองใหม่อีกครั้ง", nil)
+			return
+		}
+
+		// Success
+		s.nodeRepo.DeleteSession(conversationID)
+		confirmMsg := fmt.Sprintf(
+			"✅ จองนัดหมายสำเร็จ!\n\n"+
+				"📅 วันที่: %s\n"+
+				"🕐 เวลา: %s - %s\n"+
+				"👤 ชื่อ: %s\n"+
+				"📱 โทร: %s\n\n"+
+				"เราจะติดต่อกลับเพื่อยืนยันนัดหมายของคุณ",
+			bc.Date, bc.SlotStart, bc.SlotEnd, bc.Name, bc.Phone)
+		sendAndSave(confirmMsg, nil)
+		log.Printf("[BookingNode] Booking created for %s on %s %s-%s", bc.Name, bc.Date, bc.SlotStart, bc.SlotEnd)
+	}
 }
 
 // sendTelegramNotification sends a message via Telegram Bot API

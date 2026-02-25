@@ -616,6 +616,9 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	bookingService := booking.NewService(bookingRepo, cfg)
 	bookingHandler := booking.NewHandler(bookingService)
 
+	// Public free-slots endpoint (no auth - for bot/external use)
+	api.Get("/public/free-slots", bookingHandler.GetPublicFreeSlots)
+
 	// Google OAuth callback (public - no auth required, must be before protected group)
 	api.Get("/google/callback", bookingHandler.OAuthCallback)
 
@@ -655,6 +658,7 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	greetingService := greeting.NewService(greetingRepo, greetingNodeRepo, lineService, messageRepo, hub)
 	greetingService.SetTelegramNotifyService(telegramNotifyService)
 	greetingService.SetAIKnowledgeService(aiKnowledgeService, cfg.OpenAIAPIKey)
+	greetingService.SetBookingService(bookingService)
 	greetingHandler := greeting.NewHandler(greetingService)
 
 	greetingGroup := api.Group("/greeting-messages", middleware.Protected(cfg.JWTSecret))
