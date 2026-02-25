@@ -773,11 +773,7 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	// Wire appointment notification service (Google Calendar + LINE Flex confirm/reject)
 	appointmentNotifySvc := appointment.NewNotificationService(db, bookingService, lineService, messageRepo, hub)
 	appointmentService.SetNotificationService(appointmentNotifySvc)
-
-	// Set LINE webhook appointment action handler (confirm/reject from patient)
-	lineWebhook.SetAppointmentAction(func(tenantID, appointmentID, action string) error {
-		return appointmentService.UpdateStatus(tenantID, appointmentID, action)
-	})
+	greetingService.SetAppointmentService(appointmentService)
 
 	appointmentGroup := api.Group("/appointments", middleware.Protected(cfg.JWTSecret))
 	appointmentGroup.Get("/", appointmentHandler.List)
@@ -902,6 +898,16 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	spaBookingRepo := spabooking.NewRepository(db)
 	spaBookingSvc := spabooking.NewService(spaBookingRepo)
 	spaBookingHandler := spabooking.NewHandler(spaBookingSvc)
+	greetingService.SetSpaBookingService(spaBookingSvc)
+
+	// Set LINE webhook appointment action handler (confirm/reject from patient)
+	// Tries appointment first, then spa booking if not found
+	lineWebhook.SetAppointmentAction(func(tenantID, recordID, action string) error {
+		if err := appointmentService.UpdateStatus(tenantID, recordID, action); err == nil {
+			return nil
+		}
+		return spaBookingSvc.UpdateStatus(tenantID, recordID, action)
+	})
 
 	spaBookingGroup := api.Group("/spa-bookings", middleware.Protected(cfg.JWTSecret))
 	spaBookingGroup.Get("/", spaBookingHandler.List)

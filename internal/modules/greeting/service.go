@@ -13,9 +13,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/ronnakrit/chat-api/internal/modules/aiknowledge"
+	"github.com/ronnakrit/chat-api/internal/modules/appointment"
 	"github.com/ronnakrit/chat-api/internal/modules/booking"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/line"
 	"github.com/ronnakrit/chat-api/internal/modules/message"
+	"github.com/ronnakrit/chat-api/internal/modules/spabooking"
 	"github.com/ronnakrit/chat-api/internal/modules/telegramnotify"
 	"github.com/ronnakrit/chat-api/internal/realtime"
 	"github.com/sashabaranov/go-openai"
@@ -31,10 +33,20 @@ type Service struct {
 	aiKnowledgeService *aiknowledge.Service
 	openaiApiKey       string
 	bookingService     *booking.Service
+	appointmentService *appointment.Service
+	spaBookingService  *spabooking.Service
 }
 
 func (s *Service) SetBookingService(svc *booking.Service) {
 	s.bookingService = svc
+}
+
+func (s *Service) SetAppointmentService(svc *appointment.Service) {
+	s.appointmentService = svc
+}
+
+func (s *Service) SetSpaBookingService(svc *spabooking.Service) {
+	s.spaBookingService = svc
 }
 
 func NewService(repo *Repository, nodeRepo *NodeRepository, lineService *line.Service, messageRepo *message.Repository, hub *realtime.Hub) *Service {
@@ -941,44 +953,206 @@ func (s *Service) handleBookingNode(lineAccountID, customerID, conversationID, m
 			return
 		}
 
-		// Create booking
+		// Parse times
 		startStr := bc.Date + "T" + bc.SlotStart + ":00"
 		endStr := bc.Date + "T" + bc.SlotEnd + ":00"
 		startTime, _ := time.ParseInLocation("2006-01-02T15:04:05", startStr, loc)
 		endTime, _ := time.ParseInLocation("2006-01-02T15:04:05", endStr, loc)
 
-		b := &booking.Booking{
-			TenantID:       tenantID,
-			ConversationID: conversationID,
-			Title:          "นัดหมาย: " + bc.Name,
-			Description:    "จองผ่าน LINE Bot",
-			CustomerName:   bc.Name,
-			CustomerPhone:  bc.Phone,
-			StartTime:      startTime,
-			EndTime:        endTime,
-			ChannelType:    "line",
-			ChannelName:    account.Name,
-			Status:         "confirmed",
+		var recordID string
+
+		if bc.BookingType == "spa_booking" && s.spaBookingService != nil {
+			// Create Spa Booking
+			sb := &spabooking.SpaBooking{
+				TenantID:       tenantID,
+				CustomerName:   bc.Name,
+				CustomerPhone:  bc.Phone,
+				ConversationID: conversationID,
+				BookingDate:    bc.Date,
+				StartTime:      startTime,
+				EndTime:        endTime,
+				Status:         "booked",
+				Notes:          "จองผ่าน LINE Bot",
+			}
+			if createErr := s.spaBookingService.Create(sb); createErr != nil {
+				log.Printf("[BookingNode] Failed to create spa booking: %v", createErr)
+				sendAndSave("❌ เกิดข้อผิดพลาดในการจอง กรุณาลองใหม่อีกครั้ง", nil)
+				return
+			}
+			recordID = sb.ID
+			log.Printf("[BookingNode] Spa booking created: id=%s for %s on %s %s-%s", recordID, bc.Name, bc.Date, bc.SlotStart, bc.SlotEnd)
+		} else if s.appointmentService != nil {
+			// Create Appointment (clinic)
+			appt := &appointment.Appointment{
+				TenantID:        tenantID,
+				ConversationID:  conversationID,
+				AppointmentDate: bc.Date,
+				StartTime:       startTime,
+				EndTime:         endTime,
+				Status:          "pending",
+				PatientName:     bc.Name,
+				Notes:           fmt.Sprintf("จองผ่าน LINE Bot\nโทร: %s", bc.Phone),
+			}
+			if createErr := s.appointmentService.Create(appt); createErr != nil {
+				log.Printf("[BookingNode] Failed to create appointment: %v", createErr)
+				sendAndSave("❌ เกิดข้อผิดพลาดในการจอง กรุณาลองใหม่อีกครั้ง", nil)
+				return
+			}
+			recordID = appt.ID
+			log.Printf("[BookingNode] Appointment created: id=%s for %s on %s %s-%s", recordID, bc.Name, bc.Date, bc.SlotStart, bc.SlotEnd)
+		} else {
+			// Fallback: create in bookings table (Google Calendar)
+			b := &booking.Booking{
+				TenantID:       tenantID,
+				ConversationID: conversationID,
+				Title:          "นัดหมาย: " + bc.Name,
+				Description:    "จองผ่าน LINE Bot",
+				CustomerName:   bc.Name,
+				CustomerPhone:  bc.Phone,
+				StartTime:      startTime,
+				EndTime:        endTime,
+				ChannelType:    "line",
+				ChannelName:    account.Name,
+				Status:         "confirmed",
+			}
+			if createErr := s.bookingService.CreateBooking(tenantID, b); createErr != nil {
+				log.Printf("[BookingNode] Failed to create booking: %v", createErr)
+				sendAndSave("❌ เกิดข้อผิดพลาดในการจอง กรุณาลองใหม่อีกครั้ง", nil)
+				return
+			}
+			recordID = b.ID
+			log.Printf("[BookingNode] Booking created: id=%s for %s on %s %s-%s", recordID, bc.Name, bc.Date, bc.SlotStart, bc.SlotEnd)
 		}
 
-		if createErr := s.bookingService.CreateBooking(tenantID, b); createErr != nil {
-			log.Printf("[BookingNode] Failed to create booking: %v", createErr)
-			sendAndSave("❌ เกิดข้อผิดพลาดในการจอง กรุณาลองใหม่อีกครั้ง", nil)
-			return
-		}
-
-		// Success
+		// Delete flow session
 		s.nodeRepo.DeleteSession(conversationID)
-		confirmMsg := fmt.Sprintf(
-			"✅ จองนัดหมายสำเร็จ!\n\n"+
-				"📅 วันที่: %s\n"+
-				"🕐 เวลา: %s - %s\n"+
-				"👤 ชื่อ: %s\n"+
-				"📱 โทร: %s\n\n"+
-				"เราจะติดต่อกลับเพื่อยืนยันนัดหมายของคุณ",
-			bc.Date, bc.SlotStart, bc.SlotEnd, bc.Name, bc.Phone)
-		sendAndSave(confirmMsg, nil)
-		log.Printf("[BookingNode] Booking created for %s on %s %s-%s", bc.Name, bc.Date, bc.SlotStart, bc.SlotEnd)
+
+		// Send LINE Flex confirmation with confirm/reject buttons
+		flexContents := s.buildBookingFlexMessage(bc, recordID)
+		if flexErr := client.PushFlexMessage(customerID, "ยืนยันนัดหมาย", flexContents); flexErr != nil {
+			log.Printf("[BookingNode] Failed to send Flex confirmation: %v", flexErr)
+			// Fallback: send plain text
+			confirmMsg := fmt.Sprintf(
+				"✅ จองนัดหมายสำเร็จ!\n\n"+
+					"📅 วันที่: %s\n"+
+					"🕐 เวลา: %s - %s\n"+
+					"👤 ชื่อ: %s\n"+
+					"📱 โทร: %s\n\n"+
+					"กรุณารอยืนยันจากทางร้าน",
+				bc.Date, bc.SlotStart, bc.SlotEnd, bc.Name, bc.Phone)
+			sendAndSave(confirmMsg, nil)
+		} else {
+			// Save flex message to DB
+			msgText := fmt.Sprintf("[นัดหมาย] %s วันที่ %s เวลา %s-%s", bc.Name, bc.Date, bc.SlotStart, bc.SlotEnd)
+			now := time.Now()
+			flexMsg := &message.Message{
+				ID: uuid.New().String(), ConversationID: conversationID,
+				Content: msgText, Sender: "agent", Status: "sent", Timestamp: now,
+			}
+			s.messageRepo.Create(flexMsg)
+			s.hub.BroadcastToTenant(tenantID, realtime.Message{
+				Type:    "new_message",
+				Payload: map[string]interface{}{"conversationId": conversationID, "message": flexMsg},
+			})
+		}
+	}
+}
+
+// buildBookingFlexMessage builds a LINE Flex Message with confirm/reject buttons for a booking
+func (s *Service) buildBookingFlexMessage(bc *BookingContext, recordID string) map[string]interface{} {
+	typeLabel := "นัดหมายคลินิก"
+	if bc.BookingType == "spa_booking" {
+		typeLabel = "จองสปา"
+	}
+
+	confirmText := fmt.Sprintf("ยืนยันนัดหมาย:%s", recordID)
+	rejectText := fmt.Sprintf("ปฏิเสธนัดหมาย:%s", recordID)
+
+	return map[string]interface{}{
+		"type": "bubble",
+		"body": map[string]interface{}{
+			"type":   "box",
+			"layout": "vertical",
+			"contents": []interface{}{
+				map[string]interface{}{
+					"type":   "text",
+					"text":   fmt.Sprintf("📅 %s", typeLabel),
+					"weight": "bold",
+					"size":   "xl",
+					"color":  "#1DB446",
+				},
+				map[string]interface{}{
+					"type":    "box",
+					"layout":  "vertical",
+					"margin":  "lg",
+					"spacing": "sm",
+					"contents": []interface{}{
+						map[string]interface{}{
+							"type":   "box",
+							"layout": "horizontal",
+							"contents": []interface{}{
+								map[string]interface{}{"type": "text", "text": "วันที่", "size": "sm", "color": "#555555", "flex": 0},
+								map[string]interface{}{"type": "text", "text": bc.Date, "size": "sm", "color": "#111111", "align": "end"},
+							},
+						},
+						map[string]interface{}{
+							"type":   "box",
+							"layout": "horizontal",
+							"contents": []interface{}{
+								map[string]interface{}{"type": "text", "text": "เวลา", "size": "sm", "color": "#555555", "flex": 0},
+								map[string]interface{}{"type": "text", "text": fmt.Sprintf("%s - %s น.", bc.SlotStart, bc.SlotEnd), "size": "sm", "color": "#111111", "align": "end"},
+							},
+						},
+						map[string]interface{}{
+							"type":   "box",
+							"layout": "horizontal",
+							"contents": []interface{}{
+								map[string]interface{}{"type": "text", "text": "ชื่อ", "size": "sm", "color": "#555555", "flex": 0},
+								map[string]interface{}{"type": "text", "text": bc.Name, "size": "sm", "color": "#111111", "align": "end"},
+							},
+						},
+						map[string]interface{}{
+							"type":   "box",
+							"layout": "horizontal",
+							"contents": []interface{}{
+								map[string]interface{}{"type": "text", "text": "โทร", "size": "sm", "color": "#555555", "flex": 0},
+								map[string]interface{}{"type": "text", "text": bc.Phone, "size": "sm", "color": "#111111", "align": "end"},
+							},
+						},
+					},
+				},
+			},
+		},
+		"footer": map[string]interface{}{
+			"type":    "box",
+			"layout":  "vertical",
+			"spacing": "sm",
+			"contents": []interface{}{
+				map[string]interface{}{
+					"type":   "button",
+					"style":  "primary",
+					"color":  "#1DB446",
+					"height": "sm",
+					"action": map[string]interface{}{
+						"type":  "message",
+						"label": "✅ ยืนยันนัดหมาย",
+						"text":  confirmText,
+					},
+				},
+				map[string]interface{}{
+					"type":   "button",
+					"style":  "secondary",
+					"height": "sm",
+					"margin": "sm",
+					"action": map[string]interface{}{
+						"type":  "message",
+						"label": "❌ ยกเลิกนัดหมาย",
+						"text":  rejectText,
+					},
+				},
+			},
+			"flex": 0,
+		},
 	}
 }
 
