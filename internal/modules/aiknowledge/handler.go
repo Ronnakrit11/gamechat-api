@@ -1,11 +1,14 @@
 package aiknowledge
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log"
+	"strings"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/ledongthuc/pdf"
 	"github.com/ronnakrit/chat-api/internal/http/middleware"
 	"github.com/ronnakrit/chat-api/internal/storage"
 )
@@ -90,8 +93,13 @@ func (h *Handler) Upload(c *fiber.Ctx) error {
 		fileType = "docx"
 	}
 
-	// Get content from form (extracted on frontend)
+	// Extract text server-side if PDF; otherwise use frontend-provided content
 	extractedContent := c.FormValue("content", "")
+	if fileType == "pdf" {
+		if text, err := extractPDFText(data); err == nil && strings.TrimSpace(text) != "" {
+			extractedContent = text
+		}
+	}
 
 	// Create DB record
 	item := &AIKnowledgeFile{
@@ -194,4 +202,25 @@ func hasExtension(filename, ext string) bool {
 		return false
 	}
 	return filename[len(filename)-len(ext):] == ext
+}
+
+func extractPDFText(data []byte) (string, error) {
+	r, err := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return "", err
+	}
+	var sb strings.Builder
+	for i := 1; i <= r.NumPage(); i++ {
+		p := r.Page(i)
+		if p.V.IsNull() {
+			continue
+		}
+		text, err := p.GetPlainText(nil)
+		if err != nil {
+			continue
+		}
+		sb.WriteString(text)
+		sb.WriteString("\n\n")
+	}
+	return sb.String(), nil
 }

@@ -1,6 +1,6 @@
 module github.com/ronnakrit/chat-api
 
-go 1.24.0
+go 1.24.1
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.41.0
@@ -52,6 +52,7 @@ require (
 	github.com/gotd/ige v0.2.2 // indirect
 	github.com/gotd/neo v0.1.5 // indirect
 	github.com/klauspost/compress v1.18.2 // indirect
+	github.com/ledongthuc/pdf v0.0.0-20250511090121-5959a4027728 // indirect
 	github.com/mattn/go-colorable v0.1.14 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/mattn/go-runewidth v0.0.16 // indirect
