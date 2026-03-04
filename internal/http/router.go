@@ -40,6 +40,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/clinic"
 	"github.com/ronnakrit/chat-api/internal/modules/clinicservice"
 	"github.com/ronnakrit/chat-api/internal/modules/companyinfo"
+	"github.com/ronnakrit/chat-api/internal/modules/consentform"
 	"github.com/ronnakrit/chat-api/internal/modules/coursebundle"
 	"github.com/ronnakrit/chat-api/internal/modules/customer"
 	"github.com/ronnakrit/chat-api/internal/modules/doctor"
@@ -55,6 +56,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/knowledge"
 	"github.com/ronnakrit/chat-api/internal/modules/labreport"
 	"github.com/ronnakrit/chat-api/internal/modules/loyalty"
+	"github.com/ronnakrit/chat-api/internal/modules/medcertificate"
 	"github.com/ronnakrit/chat-api/internal/modules/medication"
 	"github.com/ronnakrit/chat-api/internal/modules/message"
 	"github.com/ronnakrit/chat-api/internal/modules/opdvisit"
@@ -63,6 +65,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/payment"
 	"github.com/ronnakrit/chat-api/internal/modules/performance"
 	"github.com/ronnakrit/chat-api/internal/modules/product"
+	"github.com/ronnakrit/chat-api/internal/modules/referral"
 	"github.com/ronnakrit/chat-api/internal/modules/showroom"
 	"github.com/ronnakrit/chat-api/internal/modules/spabilling"
 	"github.com/ronnakrit/chat-api/internal/modules/spabooking"
@@ -1263,6 +1266,48 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	fcGroup.Post("/", fcHandler.Create)
 	fcGroup.Put("/:chartId", fcHandler.Update)
 	fcGroup.Delete("/:chartId", fcHandler.Delete)
+
+	// Medical Certificates
+	mcRepo := medcertificate.NewRepository(db)
+	if err := mcRepo.EnsureTable(); err != nil {
+		log.Printf("[WARN] medcertificate table: %v", err)
+	}
+	mcService := medcertificate.NewService(mcRepo)
+	mcHandler := medcertificate.NewHandler(mcService)
+
+	mcGroup := api.Group("/medical-certificates", middleware.Protected(cfg.JWTSecret))
+	mcGroup.Get("/", mcHandler.List)
+	mcGroup.Post("/", mcHandler.Create)
+	mcGroup.Get("/:id", mcHandler.Get)
+	mcGroup.Delete("/:id", mcHandler.Delete)
+
+	// Referrals
+	refRepo := referral.NewRepository(db)
+	if err := refRepo.EnsureTable(); err != nil {
+		log.Printf("[WARN] referrals table: %v", err)
+	}
+	refService := referral.NewService(refRepo)
+	refHandler := referral.NewHandler(refService)
+
+	refGroup := api.Group("/referrals", middleware.Protected(cfg.JWTSecret))
+	refGroup.Get("/", refHandler.List)
+	refGroup.Post("/", refHandler.Create)
+	refGroup.Get("/:id", refHandler.Get)
+	refGroup.Delete("/:id", refHandler.Delete)
+
+	// Consent Forms
+	cfRepo := consentform.NewRepository(db)
+	if err := cfRepo.EnsureTable(); err != nil {
+		log.Printf("[WARN] consent_forms table: %v", err)
+	}
+	cfService := consentform.NewService(cfRepo)
+	cfHandler := consentform.NewHandler(cfService)
+
+	cfGroup := api.Group("/consent-forms", middleware.Protected(cfg.JWTSecret))
+	cfGroup.Get("/", cfHandler.List)
+	cfGroup.Post("/", cfHandler.Create)
+	cfGroup.Get("/:id", cfHandler.Get)
+	cfGroup.Delete("/:id", cfHandler.Delete)
 
 	// WebSocket
 	app.Use("/ws", func(c *fiber.Ctx) error {
