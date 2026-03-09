@@ -27,7 +27,10 @@ func main() {
 	}
 
 	// Load config
-	cfg := config.Load()
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("Configuration error: %v", err)
+	}
 
 	// Initialize database
 	db, err := storage.NewPostgres(cfg.DatabaseURL)

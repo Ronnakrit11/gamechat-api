@@ -1,5 +1,7 @@
 package doctor
 
+import "fmt"
+
 type Service struct {
 	repo *Repository
 }
@@ -9,21 +11,38 @@ func NewService(repo *Repository) *Service {
 }
 
 func (s *Service) Create(d *Doctor) error {
-	return s.repo.Create(d)
+	if err := s.repo.Create(d); err != nil {
+		return fmt.Errorf("create doctor: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) GetByID(tenantID, id string) (*Doctor, error) {
-	return s.repo.GetByID(tenantID, id)
+	d, err := s.repo.GetByID(tenantID, id)
+	if err != nil {
+		return nil, fmt.Errorf("get doctor %s: %w", id, err)
+	}
+	return d, nil
 }
 
 func (s *Service) List(tenantID string) ([]*Doctor, error) {
-	return s.repo.List(tenantID)
+	doctors, err := s.repo.List(tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("list doctors: %w", err)
+	}
+	return doctors, nil
 }
 
 func (s *Service) Update(d *Doctor) error {
-	return s.repo.Update(d)
+	if err := s.repo.Update(d); err != nil {
+		return fmt.Errorf("update doctor %s: %w", d.ID, err)
+	}
+	return nil
 }
 
 func (s *Service) Delete(tenantID, id string) error {
-	return s.repo.Delete(tenantID, id)
+	if err := s.repo.Delete(tenantID, id); err != nil {
+		return fmt.Errorf("delete doctor %s: %w", id, err)
+	}
+	return nil
 }

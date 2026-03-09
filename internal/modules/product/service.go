@@ -1,5 +1,7 @@
 package product
 
+import "fmt"
+
 type Service struct {
 	repo *Repository
 }
@@ -9,21 +11,38 @@ func NewService(repo *Repository) *Service {
 }
 
 func (s *Service) Create(p *Product) error {
-	return s.repo.Create(p)
+	if err := s.repo.Create(p); err != nil {
+		return fmt.Errorf("create product: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) GetByID(id string) (*Product, error) {
-	return s.repo.GetByID(id)
+	p, err := s.repo.GetByID(id)
+	if err != nil {
+		return nil, fmt.Errorf("get product %s: %w", id, err)
+	}
+	return p, nil
 }
 
 func (s *Service) List(tenantID string) ([]*Product, error) {
-	return s.repo.List(tenantID)
+	products, err := s.repo.List(tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("list products: %w", err)
+	}
+	return products, nil
 }
 
 func (s *Service) Update(p *Product) error {
-	return s.repo.Update(p)
+	if err := s.repo.Update(p); err != nil {
+		return fmt.Errorf("update product %s: %w", p.ID, err)
+	}
+	return nil
 }
 
 func (s *Service) Delete(id string) error {
-	return s.repo.Delete(id)
+	if err := s.repo.Delete(id); err != nil {
+		return fmt.Errorf("delete product %s: %w", id, err)
+	}
+	return nil
 }

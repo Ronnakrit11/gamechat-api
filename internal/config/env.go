@@ -1,6 +1,8 @@
 package config
 
 import (
+	"fmt"
+	"log"
 	"os"
 )
 
@@ -23,8 +25,8 @@ type Config struct {
 	GoogleClientSecret    string
 }
 
-func Load() *Config {
-	return &Config{
+func Load() (*Config, error) {
+	cfg := &Config{
 		DatabaseURL:           getEnv("DATABASE_URL", "postgres://postgres:postgres@localhost:5432/chat?sslmode=disable"),
 		RedisURL:              getEnv("REDIS_URL", "redis://localhost:6379"),
 		JWTSecret:             getEnv("JWT_SECRET", "your-super-secret-jwt-key-change-in-production"),
@@ -42,6 +44,19 @@ func Load() *Config {
 		GoogleClientID:        getEnv("GOOGLE_CLIENT_ID", ""),
 		GoogleClientSecret:    getEnv("GOOGLE_CLIENT_SECRET", ""),
 	}
+
+	// Validate critical configuration
+	if cfg.JWTSecret == "" || cfg.JWTSecret == "your-super-secret-jwt-key-change-in-production" {
+		return nil, fmt.Errorf("JWT_SECRET must be set to a secure value (do not use default)")
+	}
+	if cfg.DatabaseURL == "" {
+		return nil, fmt.Errorf("DATABASE_URL must be set")
+	}
+	if cfg.DatabaseURL == "postgres://postgres:postgres@localhost:5432/chat?sslmode=disable" {
+		log.Println("[WARN] Using default DATABASE_URL — not suitable for production")
+	}
+
+	return cfg, nil
 }
 
 func getEnv(key, defaultValue string) string {
