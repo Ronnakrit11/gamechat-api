@@ -53,6 +53,11 @@ func (tm *TelegramManager) StartAllAccounts() error {
 	for _, account := range accounts {
 		if account.Status == "active" {
 			go func(acc *TelegramAccount) {
+				defer func() {
+					if r := recover(); r != nil {
+						log.Printf("Telegram: recovered panic for account %s: %v", acc.Phone, r)
+					}
+				}()
 				if err := tm.StartAccount(acc); err != nil {
 					log.Printf("Telegram: failed to start account %s: %v", acc.Phone, err)
 				}
@@ -139,6 +144,12 @@ func (tm *TelegramManager) StartAccount(account *TelegramAccount) error {
 	})
 
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("Telegram: recovered panic in run loop for account %s: %v", account.Phone, r)
+				managed.connected = false
+			}
+		}()
 		for {
 			err := client.Run(ctx, func(ctx context.Context) error {
 				managed.API = client.API()

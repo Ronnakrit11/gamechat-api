@@ -89,6 +89,11 @@ func ProcessIncomingMessage(ctx context.Context, msg *queue.IncomingMessage, lin
 	// SendGreeting internally checks cooldown_minutes to decide whether to send
 	if !flowHandled && greetingService != nil && msg.Platform == "line" && !msg.IsGroup {
 		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("[Greeting] Recovered panic for conversation %s: %v", conversation.ID, r)
+				}
+			}()
 			if err := greetingService.SendGreeting(msg.LineAccountID, msg.LineUserID, conversation.ID); err != nil {
 				log.Printf("[Greeting] Failed to send greeting for conversation %s: %v", conversation.ID, err)
 			}
@@ -97,12 +102,24 @@ func ProcessIncomingMessage(ctx context.Context, msg *queue.IncomingMessage, lin
 
 	// Bot auto-reply: check if bot is enabled for this conversation (skip if flow handled)
 	if !flowHandled && inboxService != nil && knowledgeService != nil && msg.Content != "" && msg.Content != "[Image]" && msg.Content != "[Sticker]" {
-		go handleBotAutoReply(ctx, conversation.ID, account, msg.Content, lineService, hub, inboxService, knowledgeService, aiReplyService, aiSettingsService)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("[BotAutoReply] Recovered panic for conversation %s: %v", conversation.ID, r)
+				}
+			}()
+			handleBotAutoReply(ctx, conversation.ID, account, msg.Content, lineService, hub, inboxService, knowledgeService, aiReplyService, aiSettingsService)
+		}()
 	}
 
 	// Auto-enroll conversation into follow-up flow (if active flow exists for this LINE account)
 	if followUpService != nil && msg.Platform == "line" && !msg.IsGroup {
 		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("[FollowUp] Recovered panic for conversation %s: %v", conversation.ID, r)
+				}
+			}()
 			if err := followUpService.AutoEnroll(conversation.ID, msg.LineAccountID); err != nil {
 				log.Printf("[FollowUp] Auto-enroll skipped for conversation %s: %v", conversation.ID, err)
 			}

@@ -93,11 +93,18 @@ func (w *Worker) processIncoming(ctx context.Context, workerID int) {
 			}
 
 			log.Printf("[Worker %d] Got message from queue: %s (user: %s)", workerID, msg.MessageID, msg.LineUserID)
-			if err := w.incomingHandler(ctx, msg); err != nil {
-				log.Printf("[Worker %d] Error processing message %s: %v", workerID, msg.MessageID, err)
-			} else {
-				log.Printf("[Worker %d] Successfully processed message: %s", workerID, msg.MessageID)
-			}
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						log.Printf("[Worker %d] Recovered panic processing message %s: %v", workerID, msg.MessageID, r)
+					}
+				}()
+				if err := w.incomingHandler(ctx, msg); err != nil {
+					log.Printf("[Worker %d] Error processing message %s: %v", workerID, msg.MessageID, err)
+				} else {
+					log.Printf("[Worker %d] Successfully processed message: %s", workerID, msg.MessageID)
+				}
+			}()
 		}
 	}
 }
@@ -139,10 +146,16 @@ func (w *Worker) processOutgoing(ctx context.Context) {
 				continue
 			}
 
-			if err := w.outgoingHandler(ctx, msg); err != nil {
-				log.Printf("Error processing outgoing message: %v", err)
-				// Could implement retry logic here
-			}
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						log.Printf("Recovered panic processing outgoing message %s: %v", msg.MessageID, r)
+					}
+				}()
+				if err := w.outgoingHandler(ctx, msg); err != nil {
+					log.Printf("Error processing outgoing message: %v", err)
+				}
+			}()
 		}
 	}
 }

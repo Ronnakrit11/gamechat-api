@@ -53,7 +53,8 @@ func (h *Hub) Run() {
 			h.mu.Unlock()
 
 		case message := <-h.broadcast:
-			h.mu.RLock()
+			// Need write lock because we may delete from the map
+			h.mu.Lock()
 			for client := range h.clients {
 				select {
 				case client.Send <- message:
@@ -62,7 +63,7 @@ func (h *Hub) Run() {
 					delete(h.clients, client)
 				}
 			}
-			h.mu.RUnlock()
+			h.mu.Unlock()
 		}
 	}
 }
@@ -79,9 +80,25 @@ func (h *Hub) Broadcast(message Message) {
 	h.broadcast <- message
 }
 
+// safeSend attempts a non-blocking send; returns false if channel is full or closed.
+func safeSend(c *Client, msg Message) (sent bool) {
+	defer func() {
+		if recover() != nil {
+			// Channel was closed between snapshot and send — safe to ignore
+			sent = false
+		}
+	}()
+	select {
+	case c.Send <- msg:
+		return true
+	default:
+		return false
+	}
+}
+
 func (h *Hub) BroadcastToTenant(tenantID string, message Message) {
 	h.mu.RLock()
-	clients := make([]*Client, 0)
+	clients := make([]*Client, 0, len(h.clients))
 	for client := range h.clients {
 		if client.TenantID == tenantID {
 			clients = append(clients, client)
@@ -91,29 +108,33 @@ func (h *Hub) BroadcastToTenant(tenantID string, message Message) {
 
 	log.Printf("Broadcasting to tenant %s: %d clients connected, message type: %s", tenantID, len(clients), message.Type)
 
-	// Send to clients outside of lock to avoid blocking
 	for _, client := range clients {
-		select {
-		case client.Send <- message:
+		if safeSend(client, message) {
 			log.Printf("Message sent to client %s", client.ID)
-		default:
-			// Channel full, try with timeout
-			log.Printf("Channel full for client %s, using goroutine", client.ID)
-			go func(c *Client, msg Message) {
-				select {
-				case c.Send <- msg:
-					log.Printf("Message sent to client %s via goroutine", c.ID)
-				case <-time.After(5 * time.Second):
-					log.Printf("Timeout sending to client %s", c.ID)
-				}
-			}(client, message)
+			continue
 		}
+		// Channel full or closed — try with timeout in goroutine
+		log.Printf("Channel full for client %s, using goroutine", client.ID)
+		go func(c *Client, msg Message) {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("Recovered panic sending to client %s: %v", c.ID, r)
+				}
+			}()
+			select {
+			case c.Send <- msg:
+				log.Printf("Message sent to client %s via goroutine", c.ID)
+			case <-time.After(5 * time.Second):
+				log.Printf("Timeout sending to client %s", c.ID)
+			}
+		}(client, message)
 	}
 }
 
 func (h *Hub) BroadcastToUser(userID string, message Message) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
+	// Need write lock because we may delete from the map
+	h.mu.Lock()
+	defer h.mu.Unlock()
 
 	for client := range h.clients {
 		if client.UserID == userID {

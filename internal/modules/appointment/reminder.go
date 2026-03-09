@@ -1,6 +1,7 @@
 package appointment
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"time"
@@ -81,7 +82,10 @@ func (rs *ReminderService) sendReminders(now time.Time, minAhead, maxAhead time.
 		  AND c.line_account_id IS NOT NULL
 	`
 
-	rows, err := rs.db.DB.Query(query, fromTime, toTime)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	rows, err := rs.db.DB.QueryContext(ctx, query, fromTime, toTime)
 	if err != nil {
 		log.Printf("[AppointmentReminder] Query error: %v", err)
 		return

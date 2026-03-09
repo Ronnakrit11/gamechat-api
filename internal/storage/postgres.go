@@ -31,9 +31,9 @@ func NewPostgres(databaseURL string) (*Postgres, error) {
 		return nil, err
 	}
 
-	// Connection pool settings
-	db.SetMaxOpenConns(15)
-	db.SetMaxIdleConns(10)
+	// Connection pool settings — sized for multi-channel concurrent workload
+	db.SetMaxOpenConns(50)
+	db.SetMaxIdleConns(20)
 	db.SetConnMaxLifetime(30 * time.Minute)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 
