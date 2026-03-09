@@ -8,6 +8,9 @@ import (
 	"github.com/ronnakrit/chat-api/internal/storage"
 )
 
+// Compile-time check: *Repository implements CarRepository.
+var _ CarRepository = (*Repository)(nil)
+
 type Repository struct {
 	db *storage.Postgres
 }

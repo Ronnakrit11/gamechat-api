@@ -2,11 +2,20 @@ package clinicservice
 
 import "fmt"
 
-type Service struct {
-	repo *Repository
+// ClinicServiceRepository defines the data access interface for the clinic service module.
+type ClinicServiceRepository interface {
+	Create(cs *ClinicService) error
+	GetByID(tenantID, id string) (*ClinicService, error)
+	List(tenantID string) ([]*ClinicService, error)
+	Update(cs *ClinicService) error
+	Delete(tenantID, id string) error
 }
 
-func NewService(repo *Repository) *Service {
+type Service struct {
+	repo ClinicServiceRepository
+}
+
+func NewService(repo ClinicServiceRepository) *Service {
 	return &Service{repo: repo}
 }
 

@@ -2,11 +2,20 @@ package doctor
 
 import "fmt"
 
-type Service struct {
-	repo *Repository
+// DoctorRepository defines the data access interface for the doctor module.
+type DoctorRepository interface {
+	Create(d *Doctor) error
+	GetByID(tenantID, id string) (*Doctor, error)
+	List(tenantID string) ([]*Doctor, error)
+	Update(d *Doctor) error
+	Delete(tenantID, id string) error
 }
 
-func NewService(repo *Repository) *Service {
+type Service struct {
+	repo DoctorRepository
+}
+
+func NewService(repo DoctorRepository) *Service {
 	return &Service{repo: repo}
 }
 

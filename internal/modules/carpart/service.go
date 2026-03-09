@@ -2,11 +2,21 @@ package carpart
 
 import "fmt"
 
-type Service struct {
-	repo *Repository
+// CarPartRepository defines the data access interface for the car part module.
+type CarPartRepository interface {
+	Create(p *CarPart) error
+	GetByID(tenantID, id string) (*CarPart, error)
+	List(tenantID string) ([]*CarPart, error)
+	Update(p *CarPart) error
+	Delete(tenantID, id string) error
+	AdjustStock(tenantID, id string, qty float64) error
 }
 
-func NewService(repo *Repository) *Service {
+type Service struct {
+	repo CarPartRepository
+}
+
+func NewService(repo CarPartRepository) *Service {
 	return &Service{repo: repo}
 }
 

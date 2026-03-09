@@ -7,6 +7,9 @@ import (
 	"github.com/ronnakrit/chat-api/internal/storage"
 )
 
+// Compile-time check: *Repository implements DoctorRepository.
+var _ DoctorRepository = (*Repository)(nil)
+
 type Repository struct {
 	db *storage.Postgres
 }

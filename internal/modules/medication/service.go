@@ -2,11 +2,29 @@ package medication
 
 import "fmt"
 
-type Service struct {
-	repo *Repository
+// MedicationRepository defines the data access interface for the medication module.
+type MedicationRepository interface {
+	CreateMedication(m *Medication) error
+	GetMedicationByID(tenantID, id string) (*Medication, error)
+	ListMedications(tenantID string) ([]*Medication, error)
+	ListLowStock(tenantID string) ([]*Medication, error)
+	UpdateMedication(m *Medication) error
+	DeleteMedication(tenantID, id string) error
+	AdjustStock(tenantID, id string, delta int) error
+	CreatePrescription(p *Prescription) error
+	GetPrescriptionByID(tenantID, id string) (*Prescription, error)
+	ListPrescriptionsByPatient(tenantID, patientID string) ([]*Prescription, error)
+	UpdatePrescriptionStatus(tenantID, id, status string) error
+	AddPrescriptionItem(item *PrescriptionItem) error
+	ListPrescriptionItems(prescriptionID string) ([]*PrescriptionItem, error)
+	DeletePrescriptionItem(id string) error
 }
 
-func NewService(repo *Repository) *Service {
+type Service struct {
+	repo MedicationRepository
+}
+
+func NewService(repo MedicationRepository) *Service {
 	return &Service{repo: repo}
 }
 

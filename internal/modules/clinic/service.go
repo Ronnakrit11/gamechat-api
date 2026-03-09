@@ -2,11 +2,26 @@ package clinic
 
 import "fmt"
 
-type Service struct {
-	repo *Repository
+// ClinicRepository defines the data access interface for the clinic module.
+type ClinicRepository interface {
+	Create(c *Clinic) error
+	GetByID(tenantID, id string) (*Clinic, error)
+	List(tenantID string) ([]*Clinic, error)
+	Update(c *Clinic) error
+	Delete(tenantID, id string) error
+	AddDoctor(clinicID, doctorID string) error
+	RemoveDoctor(clinicID, doctorID string) error
+	ListDoctorIDs(clinicID string) ([]string, error)
+	AddPatient(clinicID, patientID string) error
+	RemovePatient(clinicID, patientID string) error
+	ListPatientIDs(clinicID string) ([]string, error)
 }
 
-func NewService(repo *Repository) *Service {
+type Service struct {
+	repo ClinicRepository
+}
+
+func NewService(repo ClinicRepository) *Service {
 	return &Service{repo: repo}
 }
 

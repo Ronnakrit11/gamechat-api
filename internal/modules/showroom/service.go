@@ -2,11 +2,20 @@ package showroom
 
 import "fmt"
 
-type Service struct {
-	repo *Repository
+// ShowroomRepository defines the data access interface for the showroom module.
+type ShowroomRepository interface {
+	Create(sh *Showroom) error
+	GetByID(tenantID, id string) (*Showroom, error)
+	List(tenantID string) ([]*Showroom, error)
+	Update(sh *Showroom) error
+	Delete(tenantID, id string) error
 }
 
-func NewService(repo *Repository) *Service {
+type Service struct {
+	repo ShowroomRepository
+}
+
+func NewService(repo ShowroomRepository) *Service {
 	return &Service{repo: repo}
 }
 

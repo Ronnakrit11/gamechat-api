@@ -2,11 +2,21 @@ package car
 
 import "fmt"
 
-type Service struct {
-	repo *Repository
+// CarRepository defines the data access interface for the car module.
+type CarRepository interface {
+	Create(c *Car) error
+	GetByID(tenantID, id string) (*Car, error)
+	List(tenantID, status, brand string) ([]*Car, error)
+	Update(c *Car) error
+	Delete(tenantID, id string) error
+	UpdateStatus(tenantID, id, status string) error
 }
 
-func NewService(repo *Repository) *Service {
+type Service struct {
+	repo CarRepository
+}
+
+func NewService(repo CarRepository) *Service {
 	return &Service{repo: repo}
 }
 

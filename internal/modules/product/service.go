@@ -2,11 +2,20 @@ package product
 
 import "fmt"
 
-type Service struct {
-	repo *Repository
+// ProductRepository defines the data access interface for the product module.
+type ProductRepository interface {
+	Create(p *Product) error
+	GetByID(id string) (*Product, error)
+	List(tenantID string) ([]*Product, error)
+	Update(p *Product) error
+	Delete(id string) error
 }
 
-func NewService(repo *Repository) *Service {
+type Service struct {
+	repo ProductRepository
+}
+
+func NewService(repo ProductRepository) *Service {
 	return &Service{repo: repo}
 }
 
