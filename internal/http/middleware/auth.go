@@ -75,3 +75,16 @@ func Protected(jwtSecret string) fiber.Handler {
 		return c.Next()
 	}
 }
+
+// RequirePlatformOwner must run after Protected. It rejects any request
+// whose JWT role claim isn't "platform_owner" — used to gate the
+// cross-tenant /api/platform routes.
+func RequirePlatformOwner(c *fiber.Ctx) error {
+	if c.Locals("role") != "platform_owner" {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+			"error":   true,
+			"message": "Only the platform owner can access this resource",
+		})
+	}
+	return c.Next()
+}

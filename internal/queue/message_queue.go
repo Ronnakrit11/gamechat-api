@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"time"
 )
@@ -11,6 +12,10 @@ const (
 	// Queue names
 	IncomingMessageQueue = "queue:incoming_messages"
 	OutgoingMessageQueue = "queue:outgoing_messages"
+
+	// Dead letter queues — messages that failed processing
+	DLQIncoming = "queue:dlq:incoming"
+	DLQOutgoing = "queue:dlq:outgoing"
 
 	// Rate limiting keys
 	RateLimitKeyPrefix = "ratelimit:line:"
@@ -119,6 +124,47 @@ func (q *MessageQueue) CheckRateLimit(ctx context.Context, lineAccountID string)
 
 	// LINE API limit is 100,000 per minute, we use 90,000 to be safe
 	return count <= 90000, nil
+}
+
+// DLQMessage wraps a failed message with error context for inspection.
+type DLQMessage struct {
+	MessageID  string    `json:"message_id"`
+	Platform   string    `json:"platform"`
+	Error      string    `json:"error"`
+	FailedAt   time.Time `json:"failed_at"`
+	RawPayload []byte    `json:"raw_payload"`
+}
+
+// PushIncomingToDLQ sends a failed incoming message to the dead letter queue.
+func (q *MessageQueue) PushIncomingToDLQ(ctx context.Context, msg *IncomingMessage, reason string) error {
+	raw, _ := json.Marshal(msg)
+	dlq := &DLQMessage{
+		MessageID:  msg.MessageID,
+		Platform:   msg.Platform,
+		Error:      reason,
+		FailedAt:   time.Now(),
+		RawPayload: raw,
+	}
+	if err := q.redis.Push(ctx, DLQIncoming, dlq); err != nil {
+		return fmt.Errorf("push to DLQ incoming: %w", err)
+	}
+	return nil
+}
+
+// PushOutgoingToDLQ sends a failed outgoing message to the dead letter queue.
+func (q *MessageQueue) PushOutgoingToDLQ(ctx context.Context, msg *OutgoingMessage, reason string) error {
+	raw, _ := json.Marshal(msg)
+	dlq := &DLQMessage{
+		MessageID:  msg.MessageID,
+		Platform:   "line",
+		Error:      reason,
+		FailedAt:   time.Now(),
+		RawPayload: raw,
+	}
+	if err := q.redis.Push(ctx, DLQOutgoing, dlq); err != nil {
+		return fmt.Errorf("push to DLQ outgoing: %w", err)
+	}
+	return nil
 }
 
 // GetQueueLength returns the number of messages in a queue

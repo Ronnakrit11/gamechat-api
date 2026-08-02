@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 )
+
+const maxResponseBodyBytes = 1 << 20 // 1 MB
 
 const (
 	whatsappAPIBaseURL = "https://graph.facebook.com/v21.0"
@@ -22,7 +25,7 @@ func NewClient(accessToken, phoneNumberID string) *Client {
 	return &Client{
 		accessToken:   accessToken,
 		phoneNumberID: phoneNumberID,
-		httpClient:    &http.Client{},
+		httpClient:    &http.Client{Timeout: 30 * time.Second},
 	}
 }
 
@@ -97,7 +100,7 @@ func (c *Client) GetMediaURL(mediaID string) (string, error) {
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
 	if err != nil {
 		return "", err
 	}
@@ -152,7 +155,7 @@ func (c *Client) doRequest(method, path string, body interface{}) (*SendMessageR
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
 	if err != nil {
 		return nil, err
 	}

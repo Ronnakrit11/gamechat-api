@@ -14,11 +14,14 @@ import (
 	"github.com/ronnakrit/chat-api/internal/http/middleware"
 )
 
+const embeddedMaxBodyBytes = 1 << 20 // 1 MB
+
 type EmbeddedSignupHandler struct {
-	repo            *Repository
-	facebookAppID   string
-	facebookSecret  string
-	frontendURL     string
+	repo           *Repository
+	facebookAppID  string
+	facebookSecret string
+	frontendURL    string
+	httpClient     *http.Client
 }
 
 func NewEmbeddedSignupHandler(repo *Repository, facebookAppID, facebookSecret, frontendURL string) *EmbeddedSignupHandler {
@@ -27,6 +30,7 @@ func NewEmbeddedSignupHandler(repo *Repository, facebookAppID, facebookSecret, f
 		facebookAppID:  facebookAppID,
 		facebookSecret: facebookSecret,
 		frontendURL:    frontendURL,
+		httpClient:     &http.Client{Timeout: 30 * time.Second},
 	}
 }
 
@@ -136,13 +140,13 @@ func (h *EmbeddedSignupHandler) exchangeCodeForToken(code string) (*TokenRespons
 	params.Set("client_secret", h.facebookSecret)
 	params.Set("code", code)
 
-	resp, err := http.Post(tokenURL+"?"+params.Encode(), "application/json", nil)
+	resp, err := h.httpClient.Post(tokenURL+"?"+params.Encode(), "application/json", nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to request token: %w", err)
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, embeddedMaxBodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
@@ -169,13 +173,13 @@ func (h *EmbeddedSignupHandler) getWhatsAppBusinessAccount(accessToken string) (
 	// Get shared WhatsApp Business Accounts
 	url := fmt.Sprintf("https://graph.facebook.com/v18.0/debug_token?input_token=%s&access_token=%s", accessToken, accessToken)
 
-	resp, err := http.Get(url)
+	resp, err := h.httpClient.Get(url)
 	if err != nil {
 		return nil, fmt.Errorf("failed to debug token: %w", err)
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, embeddedMaxBodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
@@ -220,13 +224,13 @@ type PhoneInfo struct {
 func (h *EmbeddedSignupHandler) getPhoneNumberInfo(accessToken, wabaID string) (*PhoneInfo, error) {
 	url := fmt.Sprintf("https://graph.facebook.com/v18.0/%s/phone_numbers?access_token=%s", wabaID, accessToken)
 
-	resp, err := http.Get(url)
+	resp, err := h.httpClient.Get(url)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get phone numbers: %w", err)
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, embeddedMaxBodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
@@ -259,7 +263,7 @@ func (h *EmbeddedSignupHandler) DebugToken(c *fiber.Ctx) error {
 	url := fmt.Sprintf("https://graph.facebook.com/v18.0/debug_token?input_token=%s&access_token=%s|%s",
 		token, h.facebookAppID, h.facebookSecret)
 
-	resp, err := http.Get(url)
+	resp, err := h.httpClient.Get(url)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error":   true,
@@ -268,7 +272,7 @@ func (h *EmbeddedSignupHandler) DebugToken(c *fiber.Ctx) error {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, embeddedMaxBodyBytes))
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error":   true,
@@ -364,13 +368,13 @@ func (h *EmbeddedSignupHandler) ProcessEmbeddedData(c *fiber.Ctx) error {
 func (h *EmbeddedSignupHandler) getPhoneDetails(accessToken, phoneNumberID string) (*PhoneInfo, error) {
 	url := fmt.Sprintf("https://graph.facebook.com/v18.0/%s?access_token=%s", phoneNumberID, accessToken)
 
-	resp, err := http.Get(url)
+	resp, err := h.httpClient.Get(url)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, embeddedMaxBodyBytes))
 	if err != nil {
 		return nil, err
 	}

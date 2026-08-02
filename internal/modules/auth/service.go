@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -101,7 +102,7 @@ func (s *Service) generateToken(user *User) (string, error) {
 	if user.PackageID != "" {
 		var maxLine, maxWhatsapp, maxFacebook, maxTelegram, maxInstagram int
 		err := s.repo.db.DB.QueryRow(`
-			SELECT max_line_accounts, max_whatsapp_accounts, max_facebook_pages, max_telegram_accounts, max_instagram_accounts 
+			SELECT max_line_accounts, max_whatsapp_accounts, max_facebook_pages, max_telegram_accounts, max_instagram_accounts
 			FROM packages WHERE id = $1
 		`, user.PackageID).Scan(&maxLine, &maxWhatsapp, &maxFacebook, &maxTelegram, &maxInstagram)
 		if err == nil {
@@ -110,6 +111,22 @@ func (s *Service) generateToken(user *User) (string, error) {
 			claims["max_facebook_pages"] = maxFacebook
 			claims["max_telegram_accounts"] = maxTelegram
 			claims["max_instagram_accounts"] = maxInstagram
+		}
+	}
+
+	// Add allowed modules to token if a platform owner assigned a package.
+	// Used by the frontend sidebar to filter menu items; existing accounts
+	// without a platform package are unaffected (full menu, as before).
+	if user.PlatformPackageID != "" {
+		var modules []string
+		err := s.repo.db.DB.QueryRow(`
+			SELECT COALESCE(modules, '{}') FROM platform_packages WHERE id = $1
+		`, user.PlatformPackageID).Scan(pq.Array(&modules))
+		if err == nil {
+			claims["platform_modules"] = modules
+		}
+		if user.PlatformPackageExpiresAt != nil {
+			claims["platform_package_expires_at"] = user.PlatformPackageExpiresAt.Unix()
 		}
 	}
 

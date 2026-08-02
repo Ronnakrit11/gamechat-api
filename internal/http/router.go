@@ -39,7 +39,9 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/message"
 	pkg "github.com/ronnakrit/chat-api/internal/modules/package"
 	"github.com/ronnakrit/chat-api/internal/modules/performance"
+	"github.com/ronnakrit/chat-api/internal/modules/platform"
 	"github.com/ronnakrit/chat-api/internal/modules/product"
+	"github.com/ronnakrit/chat-api/internal/modules/publicapi"
 	"github.com/ronnakrit/chat-api/internal/modules/tag"
 	"github.com/ronnakrit/chat-api/internal/modules/telegramnotify"
 	"github.com/ronnakrit/chat-api/internal/modules/translate"
@@ -155,6 +157,24 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	usersGroup.Post("/", authHandler.CreateUser)
 	usersGroup.Put("/:id", authHandler.UpdateUser)
 	usersGroup.Delete("/:id", authHandler.DeleteUser)
+
+	// Platform owner routes (cross-tenant packages + account management)
+	platformRepo := platform.NewRepository(db)
+	platformService := platform.NewService(platformRepo, authService)
+	platformHandler := platform.NewHandler(platformService)
+
+	platformGroup := api.Group("/platform", middleware.Protected(cfg.JWTSecret), middleware.RequirePlatformOwner)
+	platformGroup.Get("/modules", platformHandler.ListModules)
+	platformGroup.Get("/tenants", platformHandler.ListTenants)
+	platformGroup.Get("/packages", platformHandler.ListPackages)
+	platformGroup.Post("/packages", platformHandler.CreatePackage)
+	platformGroup.Put("/packages/:id", platformHandler.UpdatePackage)
+	platformGroup.Delete("/packages/:id", platformHandler.DeletePackage)
+	platformGroup.Get("/accounts", platformHandler.ListAccounts)
+	platformGroup.Post("/accounts", platformHandler.CreateAccount)
+	platformGroup.Put("/accounts/:id", platformHandler.UpdateAccount)
+	platformGroup.Post("/accounts/:id/renew", platformHandler.RenewAccount)
+	platformGroup.Delete("/accounts/:id", platformHandler.DeleteAccount)
 
 	// Telegram Notification service (needed for admin OTP)
 	telegramNotifyRepo := telegramnotify.NewRepository(db)
@@ -682,6 +702,20 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	// Car Showroom & Service Center Routes (routes_car.go)
 	// =============================================
 	setupCarRoutes(api, db, cfg)
+
+	// =============================================
+	// LIS & PACS Integration Routes (routes_integration.go)
+	// =============================================
+	SetupIntegrationRoutes(app, IntegrationDeps{
+		DB:  db,
+		R2:  r2,
+		Cfg: cfg,
+	})
+
+	// =============================================
+	// Public API v1 Routes (publicapi module)
+	// =============================================
+	publicapi.SetupRoutes(app, db)
 
 	// WebSocket
 	app.Use("/ws", func(c *fiber.Ctx) error {

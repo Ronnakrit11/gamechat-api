@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 )
+
+const maxResponseBodyBytes = 1 << 20 // 1 MB
 
 const GraphAPIURL = "https://graph.facebook.com/v18.0"
 
@@ -20,7 +23,7 @@ func NewClient(accessToken, instagramAccountID string) *Client {
 	return &Client{
 		AccessToken:        accessToken,
 		InstagramAccountID: instagramAccountID,
-		HTTPClient:         &http.Client{},
+		HTTPClient:         &http.Client{Timeout: 30 * time.Second},
 	}
 }
 
@@ -39,7 +42,7 @@ func (c *Client) GetUserProfile(userID string) (*UserProfile, error) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
@@ -88,7 +91,7 @@ func (c *Client) SendMessage(recipientID, text string) (*SendMessageResponse, er
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
@@ -120,7 +123,7 @@ func (c *Client) GetAccountInfo() (*InstagramAccountInfo, error) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}

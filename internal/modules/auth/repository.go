@@ -9,18 +9,20 @@ import (
 )
 
 type User struct {
-	ID               string     `json:"id"`
-	Email            string     `json:"email"`
-	Password         string     `json:"-"`
-	Name             string     `json:"name"`
-	TenantID         string     `json:"tenant_id"`
-	Role             string     `json:"role"`
-	IsPrimaryOwner   bool       `json:"is_primary_owner"`
-	AllowedChannels  []string   `json:"allowed_channels"`
-	PackageID        string     `json:"package_id"`
-	PackageExpiresAt *time.Time `json:"package_expires_at"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	ID                       string     `json:"id"`
+	Email                    string     `json:"email"`
+	Password                 string     `json:"-"`
+	Name                     string     `json:"name"`
+	TenantID                 string     `json:"tenant_id"`
+	Role                     string     `json:"role"`
+	IsPrimaryOwner           bool       `json:"is_primary_owner"`
+	AllowedChannels          []string   `json:"allowed_channels"`
+	PackageID                string     `json:"package_id"`
+	PackageExpiresAt         *time.Time `json:"package_expires_at"`
+	PlatformPackageID        string     `json:"platform_package_id"`
+	PlatformPackageExpiresAt *time.Time `json:"platform_package_expires_at"`
+	CreatedAt                time.Time  `json:"created_at"`
+	UpdatedAt                time.Time  `json:"updated_at"`
 }
 
 type Repository struct {
@@ -123,11 +125,11 @@ func (r *Repository) Delete(id string) error {
 }
 
 func (r *Repository) GetByEmail(email string) (*User, error) {
-	query := `SELECT id, email, password, name, tenant_id, COALESCE(role, 'owner'), COALESCE(is_primary_owner, false), COALESCE(allowed_channels, '{}'), COALESCE(package_id::text, ''), package_expires_at, created_at, updated_at FROM users WHERE email = $1`
+	query := `SELECT id, email, password, name, tenant_id, COALESCE(role, 'owner'), COALESCE(is_primary_owner, false), COALESCE(allowed_channels, '{}'), COALESCE(package_id::text, ''), package_expires_at, COALESCE(platform_package_id::text, ''), platform_package_expires_at, created_at, updated_at FROM users WHERE email = $1`
 
 	user := &User{}
 	err := r.db.DB.QueryRow(query, email).Scan(
-		&user.ID, &user.Email, &user.Password, &user.Name, &user.TenantID, &user.Role, &user.IsPrimaryOwner, pq.Array(&user.AllowedChannels), &user.PackageID, &user.PackageExpiresAt, &user.CreatedAt, &user.UpdatedAt,
+		&user.ID, &user.Email, &user.Password, &user.Name, &user.TenantID, &user.Role, &user.IsPrimaryOwner, pq.Array(&user.AllowedChannels), &user.PackageID, &user.PackageExpiresAt, &user.PlatformPackageID, &user.PlatformPackageExpiresAt, &user.CreatedAt, &user.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -137,11 +139,11 @@ func (r *Repository) GetByEmail(email string) (*User, error) {
 }
 
 func (r *Repository) GetByID(id string) (*User, error) {
-	query := `SELECT id, email, password, name, tenant_id, COALESCE(role, 'owner'), COALESCE(is_primary_owner, false), COALESCE(allowed_channels, '{}'), COALESCE(package_id::text, ''), package_expires_at, created_at, updated_at FROM users WHERE id = $1`
+	query := `SELECT id, email, password, name, tenant_id, COALESCE(role, 'owner'), COALESCE(is_primary_owner, false), COALESCE(allowed_channels, '{}'), COALESCE(package_id::text, ''), package_expires_at, COALESCE(platform_package_id::text, ''), platform_package_expires_at, created_at, updated_at FROM users WHERE id = $1`
 
 	user := &User{}
 	err := r.db.DB.QueryRow(query, id).Scan(
-		&user.ID, &user.Email, &user.Password, &user.Name, &user.TenantID, &user.Role, &user.IsPrimaryOwner, pq.Array(&user.AllowedChannels), &user.PackageID, &user.PackageExpiresAt, &user.CreatedAt, &user.UpdatedAt,
+		&user.ID, &user.Email, &user.Password, &user.Name, &user.TenantID, &user.Role, &user.IsPrimaryOwner, pq.Array(&user.AllowedChannels), &user.PackageID, &user.PackageExpiresAt, &user.PlatformPackageID, &user.PlatformPackageExpiresAt, &user.CreatedAt, &user.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err

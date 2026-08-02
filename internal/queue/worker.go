@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -96,11 +97,18 @@ func (w *Worker) processIncoming(ctx context.Context, workerID int) {
 			func() {
 				defer func() {
 					if r := recover(); r != nil {
+						reason := fmt.Sprintf("panic: %v", r)
 						log.Printf("[Worker %d] Recovered panic processing message %s: %v", workerID, msg.MessageID, r)
+						if dlqErr := w.queue.PushIncomingToDLQ(ctx, msg, reason); dlqErr != nil {
+							log.Printf("[Worker %d] Failed to push to DLQ: %v", workerID, dlqErr)
+						}
 					}
 				}()
 				if err := w.incomingHandler(ctx, msg); err != nil {
 					log.Printf("[Worker %d] Error processing message %s: %v", workerID, msg.MessageID, err)
+					if dlqErr := w.queue.PushIncomingToDLQ(ctx, msg, err.Error()); dlqErr != nil {
+						log.Printf("[Worker %d] Failed to push to DLQ: %v", workerID, dlqErr)
+					}
 				} else {
 					log.Printf("[Worker %d] Successfully processed message: %s", workerID, msg.MessageID)
 				}
@@ -149,11 +157,18 @@ func (w *Worker) processOutgoing(ctx context.Context) {
 			func() {
 				defer func() {
 					if r := recover(); r != nil {
+						reason := fmt.Sprintf("panic: %v", r)
 						log.Printf("Recovered panic processing outgoing message %s: %v", msg.MessageID, r)
+						if dlqErr := w.queue.PushOutgoingToDLQ(ctx, msg, reason); dlqErr != nil {
+							log.Printf("Failed to push outgoing to DLQ: %v", dlqErr)
+						}
 					}
 				}()
 				if err := w.outgoingHandler(ctx, msg); err != nil {
 					log.Printf("Error processing outgoing message: %v", err)
+					if dlqErr := w.queue.PushOutgoingToDLQ(ctx, msg, err.Error()); dlqErr != nil {
+						log.Printf("Failed to push outgoing to DLQ: %v", dlqErr)
+					}
 				}
 			}()
 		}
