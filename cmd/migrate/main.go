@@ -160,6 +160,31 @@ CREATE INDEX IF NOT EXISTS idx_spa_branches_tenant ON spa_branches(tenant_id);
 `,
 		},
 		{
+			name: "add branch_id to spa tables",
+			query: `
+ALTER TABLE therapists ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES spa_branches(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_therapists_branch ON therapists(branch_id);
+
+ALTER TABLE spa_services ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES spa_branches(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_spa_services_branch ON spa_services(branch_id);
+
+ALTER TABLE spa_rooms ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES spa_branches(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_spa_rooms_branch ON spa_rooms(branch_id);
+
+ALTER TABLE spa_bookings ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES spa_branches(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_spa_bookings_branch ON spa_bookings(branch_id);
+
+ALTER TABLE spa_billing ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES spa_branches(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_spa_billing_branch ON spa_billing(branch_id);
+
+ALTER TABLE spa_member_packages ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES spa_branches(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_spa_member_packages_branch ON spa_member_packages(branch_id);
+
+ALTER TABLE spa_reviews ADD COLUMN IF NOT EXISTS branch_id UUID REFERENCES spa_branches(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_spa_reviews_branch ON spa_reviews(branch_id);
+`,
+		},
+		{
 			name: "integration_api_keys table",
 			query: `
 CREATE TABLE IF NOT EXISTS integration_api_keys (
