@@ -631,6 +631,48 @@ func (s *Service) handleFlowReplyInternal(sender MessageSender, customerID, conv
 				}
 			}
 		}
+
+		// Fallback: try matching against root children (e.g. persistent menu triggers)
+		if session.CurrentNodeID != nil {
+			rootChildren, rcErr := s.nodeRepo.GetRootChildren(session.GreetingID)
+			if rcErr == nil && len(rootChildren) > 0 {
+				for _, child := range rootChildren {
+					if strings.EqualFold(strings.TrimSpace(child.TriggerText), strings.TrimSpace(messageText)) {
+						matched = child
+						break
+					}
+				}
+			}
+			if matched != nil {
+				log.Printf("[GreetingFlow] Root fallback matched node %s for trigger '%s' — resetting session to root", matched.ID, messageText)
+				// Reset session to root level
+				session.CurrentNodeID = nil
+				s.nodeRepo.UpsertSession(session)
+
+				if matched.NodeType == "book_appointment" {
+					session.CurrentNodeID = &matched.ID
+					s.nodeRepo.UpsertSession(session)
+					go s.handleBookingNode(sender, customerID, conversationID, messageText, matched, session)
+					return true
+				}
+
+				targetNode := matched
+				if matched.GoToNodeID != nil && *matched.GoToNodeID != "" {
+					if jumpNode, jErr := s.nodeRepo.GetNode(*matched.GoToNodeID); jErr == nil {
+						targetNode = jumpNode
+					}
+				}
+				go func() {
+					if err := s.sendNodeMessage(sender, customerID, conversationID, targetNode); err != nil {
+						log.Printf("[GreetingFlow] Failed to send root fallback node %s: %v", targetNode.ID, err)
+					}
+					session.CurrentNodeID = &targetNode.ID
+					s.nodeRepo.UpsertSession(session)
+				}()
+				return true
+			}
+		}
+
 		return false
 	}
 
