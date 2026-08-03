@@ -364,6 +364,55 @@ func GetUserPages(userAccessToken string) ([]PageInfo, error) {
 	return pagesResp.Data, nil
 }
 
+// --- Get Started Button (Messenger Profile API) ---
+
+// SetGetStartedButton sets the "Get Started" button on the page's Messenger profile.
+// Facebook requires this to be set before a persistent menu can be applied.
+func (c *Client) SetGetStartedButton(payload string) error {
+	url := fmt.Sprintf("%s/me/messenger_profile?access_token=%s", GraphAPIURL, c.PageAccessToken)
+
+	if payload == "" {
+		payload = "GET_STARTED"
+	}
+
+	body := struct {
+		GetStarted struct {
+			Payload string `json:"payload"`
+		} `json:"get_started"`
+	}{}
+	body.GetStarted.Payload = payload
+
+	jsonBody, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("failed to marshal get_started request: %w", err)
+	}
+
+	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonBody))
+	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("failed to read response: %w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		var errResp ErrorResponse
+		json.Unmarshal(respBody, &errResp)
+		return fmt.Errorf("facebook API error: %s (code: %d)", errResp.Error.Message, errResp.Error.Code)
+	}
+
+	return nil
+}
+
 // --- Persistent Menu (Messenger Profile API) ---
 
 // PersistentMenuItem represents a single call-to-action in the persistent menu.

@@ -175,6 +175,10 @@ func (s *Service) SetPersistentMenu(id string, items []PersistentMenuItem, enabl
 	// Apply to Facebook when enabled, remove when disabled
 	client := NewClient(page.PageAccessToken, page.PageID)
 	if enabled && len(items) > 0 {
+		// Facebook requires the "Get Started" button to be set before persistent menu
+		if err := client.SetGetStartedButton("GET_STARTED"); err != nil {
+			return fmt.Errorf("failed to set Get Started button: %w", err)
+		}
 		if err := client.SetPersistentMenu(items); err != nil {
 			return fmt.Errorf("failed to apply persistent menu to Facebook: %w", err)
 		}
