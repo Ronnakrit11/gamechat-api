@@ -185,6 +185,11 @@ func (r *NodeRepository) DeleteNode(id string) error {
 	return err
 }
 
+func (r *NodeRepository) DeleteNodesByGreetingID(greetingID string) error {
+	_, err := r.db.DB.Exec(`DELETE FROM greeting_flow_nodes WHERE greeting_id = $1`, greetingID)
+	return err
+}
+
 // GetChildNodes returns child nodes for a given parent node
 func (r *NodeRepository) GetChildNodes(parentNodeID string) ([]*FlowNode, error) {
 	query := `

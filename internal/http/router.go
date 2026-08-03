@@ -658,6 +658,10 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	greetingGroup.Put("/:id/nodes/:nodeId", greetingHandler.UpdateNode)
 	greetingGroup.Delete("/:id/nodes/:nodeId", greetingHandler.DeleteNode)
 
+	// AI flow generation
+	greetingGroup.Post("/:id/flow/generate", greetingHandler.GenerateFlow)
+	greetingGroup.Post("/:id/flow/apply", greetingHandler.ApplyGeneratedFlow)
+
 	// Background worker for follow-up push messages
 	go func() {
 		ticker := time.NewTicker(1 * time.Minute)
