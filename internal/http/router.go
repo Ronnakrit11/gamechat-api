@@ -355,6 +355,9 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	facebookGroup.Put("/:id", facebookHandler.Update)
 	facebookGroup.Delete("/:id", facebookHandler.Delete)
 	facebookGroup.Get("/:id/webhook", facebookHandler.GetWebhookURL)
+	facebookGroup.Get("/:id/persistent-menu", facebookHandler.GetPersistentMenu)
+	facebookGroup.Put("/:id/persistent-menu", facebookHandler.SetPersistentMenu)
+	facebookGroup.Delete("/:id/persistent-menu", facebookHandler.DeletePersistentMenu)
 
 	// Facebook webhook (public) - supports both GET (verification) and POST (events)
 	app.All("/webhook/facebook", facebookWebhook.Handle)

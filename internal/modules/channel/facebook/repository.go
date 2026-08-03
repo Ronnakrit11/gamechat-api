@@ -205,6 +205,21 @@ func (r *Repository) Delete(id string) error {
 	return err
 }
 
+// GetPersistentMenu returns the stored persistent menu config + enabled flag for a page.
+// Returns ("", false, nil) when no menu is stored.
+func (r *Repository) GetPersistentMenu(id string) (menuJSON string, enabled bool, err error) {
+	query := `SELECT COALESCE(persistent_menu::text, ''), COALESCE(persistent_menu_enabled, false) FROM facebook_pages WHERE id = $1`
+	err = r.db.DB.QueryRow(query, id).Scan(&menuJSON, &enabled)
+	return
+}
+
+// SetPersistentMenu stores the persistent menu JSONB config and enabled flag.
+func (r *Repository) SetPersistentMenu(id, menuJSON string, enabled bool) error {
+	query := `UPDATE facebook_pages SET persistent_menu = $1::jsonb, persistent_menu_enabled = $2, updated_at = NOW() WHERE id = $3`
+	_, err := r.db.DB.Exec(query, menuJSON, enabled, id)
+	return err
+}
+
 func (r *Repository) GetOrCreateConversation(facebookPageID, customerID, customerName, tenantID string) (*Conversation, error) {
 	query := `
 		SELECT id, tenant_id, facebook_page_id, customer_id, customer_name, platform, status, last_message, last_message_at, created_at, updated_at

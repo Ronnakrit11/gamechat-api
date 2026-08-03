@@ -326,6 +326,13 @@ ALTER TABLE greeting_messages ALTER COLUMN line_account_id DROP NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_greeting_messages_facebook_page ON greeting_messages(facebook_page_id);
 `,
 		},
+		{
+			name: "alter facebook_pages add persistent_menu columns",
+			query: `
+ALTER TABLE facebook_pages ADD COLUMN IF NOT EXISTS persistent_menu_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE facebook_pages ADD COLUMN IF NOT EXISTS persistent_menu JSONB;
+`,
+		},
 	}
 
 	for _, m := range queries {

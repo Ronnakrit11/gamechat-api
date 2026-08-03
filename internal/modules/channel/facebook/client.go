@@ -195,8 +195,8 @@ type SendImageMessageRequest struct {
 		Attachment struct {
 			Type    string `json:"type"`
 			Payload struct {
-				URL         string `json:"url"`
-				IsReusable  bool   `json:"is_reusable"`
+				URL        string `json:"url"`
+				IsReusable bool   `json:"is_reusable"`
 			} `json:"payload"`
 		} `json:"attachment"`
 	} `json:"message"`
@@ -362,4 +362,113 @@ func GetUserPages(userAccessToken string) ([]PageInfo, error) {
 	}
 
 	return pagesResp.Data, nil
+}
+
+// --- Persistent Menu (Messenger Profile API) ---
+
+// PersistentMenuItem represents a single call-to-action in the persistent menu.
+// Type is "postback", "web_url", or "nested". For "nested", CallToActions is used.
+type PersistentMenuItem struct {
+	Type          string               `json:"type"`
+	Title         string               `json:"title"`
+	Payload       string               `json:"payload,omitempty"`
+	URL           string               `json:"url,omitempty"`
+	WebviewHeight string               `json:"webview_height_ratio,omitempty"`
+	CallToActions []PersistentMenuItem `json:"call_to_actions,omitempty"`
+}
+
+// PersistentMenuLocale is one locale entry in the persistent_menu profile field.
+type PersistentMenuLocale struct {
+	Locale                string               `json:"locale"`
+	ComposerInputDisabled bool                 `json:"composer_input_disabled"`
+	CallToActions         []PersistentMenuItem `json:"call_to_actions,omitempty"`
+}
+
+// SetPersistentMenu applies the persistent menu to the page via the Messenger Profile API.
+// The menu is applied for the "default" locale. Passing nil/empty removes the menu.
+func (c *Client) SetPersistentMenu(items []PersistentMenuItem) error {
+	url := fmt.Sprintf("%s/me/messenger_profile?access_token=%s", GraphAPIURL, c.PageAccessToken)
+
+	body := struct {
+		PersistentMenu []PersistentMenuLocale `json:"persistent_menu"`
+	}{
+		PersistentMenu: []PersistentMenuLocale{
+			{
+				Locale:                "default",
+				ComposerInputDisabled: false,
+				CallToActions:         items,
+			},
+		},
+	}
+
+	jsonBody, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("failed to marshal persistent menu request: %w", err)
+	}
+
+	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonBody))
+	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("failed to read response: %w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		var errResp ErrorResponse
+		json.Unmarshal(respBody, &errResp)
+		return fmt.Errorf("facebook API error: %s (code: %d)", errResp.Error.Message, errResp.Error.Code)
+	}
+
+	return nil
+}
+
+// DeletePersistentMenu removes the persistent_menu field from the page's Messenger profile.
+func (c *Client) DeletePersistentMenu() error {
+	url := fmt.Sprintf("%s/me/messenger_profile?access_token=%s", GraphAPIURL, c.PageAccessToken)
+
+	body := struct {
+		Fields []string `json:"fields"`
+	}{
+		Fields: []string{"persistent_menu"},
+	}
+
+	jsonBody, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("failed to marshal delete request: %w", err)
+	}
+
+	req, err := http.NewRequest("DELETE", url, bytes.NewBuffer(jsonBody))
+	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("failed to read response: %w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		var errResp ErrorResponse
+		json.Unmarshal(respBody, &errResp)
+		return fmt.Errorf("facebook API error: %s (code: %d)", errResp.Error.Message, errResp.Error.Code)
+	}
+
+	return nil
 }

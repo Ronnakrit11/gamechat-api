@@ -347,3 +347,127 @@ func (h *Handler) ConnectPage(c *fiber.Ctx) error {
 
 	return c.Status(fiber.StatusCreated).JSON(page)
 }
+
+// --- Persistent Menu ---
+
+type PersistentMenuItemRequest struct {
+	Type          string                      `json:"type"`
+	Title         string                      `json:"title"`
+	Payload       string                      `json:"payload,omitempty"`
+	URL           string                      `json:"url,omitempty"`
+	WebviewHeight string                      `json:"webviewHeightRatio,omitempty"`
+	CallToActions []PersistentMenuItemRequest `json:"callToActions,omitempty"`
+}
+
+type SetPersistentMenuRequest struct {
+	Enabled bool                        `json:"enabled"`
+	Items   []PersistentMenuItemRequest `json:"items"`
+}
+
+type PersistentMenuResponse struct {
+	Enabled bool                        `json:"enabled"`
+	Items   []PersistentMenuItemRequest `json:"items"`
+}
+
+func toPersistentMenuItems(reqs []PersistentMenuItemRequest) []PersistentMenuItem {
+	if reqs == nil {
+		return nil
+	}
+	items := make([]PersistentMenuItem, len(reqs))
+	for i, r := range reqs {
+		items[i] = PersistentMenuItem{
+			Type:          r.Type,
+			Title:         r.Title,
+			Payload:       r.Payload,
+			URL:           r.URL,
+			WebviewHeight: r.WebviewHeight,
+			CallToActions: toPersistentMenuItems(r.CallToActions),
+		}
+	}
+	return items
+}
+
+func fromPersistentMenuItems(items []PersistentMenuItem) []PersistentMenuItemRequest {
+	if items == nil {
+		return []PersistentMenuItemRequest{}
+	}
+	reqs := make([]PersistentMenuItemRequest, len(items))
+	for i, it := range items {
+		reqs[i] = PersistentMenuItemRequest{
+			Type:          it.Type,
+			Title:         it.Title,
+			Payload:       it.Payload,
+			URL:           it.URL,
+			WebviewHeight: it.WebviewHeight,
+			CallToActions: fromPersistentMenuItems(it.CallToActions),
+		}
+	}
+	return reqs
+}
+
+// GetPersistentMenu returns the stored persistent menu config for a page.
+func (h *Handler) GetPersistentMenu(c *fiber.Ctx) error {
+	id := c.Params("id")
+	items, enabled, err := h.service.GetPersistentMenu(id)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to get persistent menu",
+		})
+	}
+	return c.JSON(PersistentMenuResponse{
+		Enabled: enabled,
+		Items:   fromPersistentMenuItems(items),
+	})
+}
+
+// SetPersistentMenu saves the menu config and applies it to Facebook (when enabled).
+func (h *Handler) SetPersistentMenu(c *fiber.Ctx) error {
+	id := c.Params("id")
+
+	var req SetPersistentMenuRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid request body",
+		})
+	}
+
+	// Basic validation
+	for _, it := range req.Items {
+		if it.Title == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "Each menu item must have a title",
+			})
+		}
+		if it.Type == "" {
+			it.Type = "postback"
+		}
+		if it.Type == "postback" && it.Payload == "" {
+			it.Type = "postback"
+			it.Payload = it.Title
+		}
+	}
+
+	items := toPersistentMenuItems(req.Items)
+	if err := h.service.SetPersistentMenu(id, items, req.Enabled); err != nil {
+		log.Printf("Facebook: failed to set persistent menu for page %s: %v", id, err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to set persistent menu: " + err.Error(),
+		})
+	}
+
+	return c.JSON(PersistentMenuResponse{
+		Enabled: req.Enabled,
+		Items:   fromPersistentMenuItems(items),
+	})
+}
+
+// DeletePersistentMenu removes the menu from Facebook and clears the stored config.
+func (h *Handler) DeletePersistentMenu(c *fiber.Ctx) error {
+	id := c.Params("id")
+	if err := h.service.DeletePersistentMenu(id); err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to delete persistent menu",
+		})
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
