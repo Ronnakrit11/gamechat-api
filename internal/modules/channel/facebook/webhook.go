@@ -238,7 +238,74 @@ func (h *WebhookHandler) Handle(c *fiber.Ctx) error {
 			}
 
 			if messaging.Postback != nil {
-				log.Printf("Facebook webhook: received postback from %s: %s", customerName, messaging.Postback.Payload)
+				log.Printf("Facebook webhook: received postback from %s: title=%s payload=%s", customerName, messaging.Postback.Title, messaging.Postback.Payload)
+
+				postbackText := messaging.Postback.Title
+				if postbackText == "" {
+					postbackText = messaging.Postback.Payload
+				}
+
+				if postbackText == "" {
+					continue
+				}
+
+				// Save postback as a customer message (same as regular messages)
+				msgID := uuid.New().String()
+				now := time.Now()
+				insertQuery := `
+					INSERT INTO messages (id, conversation_id, content, sender, status, created_at)
+					VALUES ($1, $2, $3, 'customer', 'received', $4)
+				`
+				_, err := h.repo.db.DB.Exec(insertQuery, msgID, conv.ID, postbackText, now)
+				if err != nil {
+					log.Printf("Facebook webhook: failed to save postback message: %v", err)
+				} else {
+					h.repo.UpdateConversationLastMessage(conv.ID, postbackText)
+
+					h.hub.BroadcastToTenant(page.TenantID, realtime.Message{
+						Type: "new_message",
+						Payload: map[string]interface{}{
+							"conversationId": conv.ID,
+							"message": map[string]interface{}{
+								"id":        msgID,
+								"content":   postbackText,
+								"sender":    "customer",
+								"status":    "received",
+								"timestamp": now,
+							},
+						},
+					})
+
+					h.hub.BroadcastToTenant(page.TenantID, realtime.Message{
+						Type: "conversation_updated",
+						Payload: map[string]interface{}{
+							"conversationId": conv.ID,
+							"lastMessage":    postbackText,
+							"lastMessageAt":  now,
+							"customerName":   customerName,
+						},
+					})
+				}
+
+				// Run greeting flow with postback title as trigger text
+				flowHandled := false
+				if h.greetingFlow != nil {
+					flowHandled = h.greetingFlow(page.ID, senderID, conv.ID, postbackText)
+				}
+
+				// Greeting message for new conversations
+				if !flowHandled && h.greetingSend != nil {
+					go func() {
+						if err := h.greetingSend(page.ID, senderID, conv.ID); err != nil {
+							log.Printf("[Greeting] Failed to send Facebook greeting for conversation %s: %v", conv.ID, err)
+						}
+					}()
+				}
+
+				// Bot auto-reply
+				if !flowHandled && h.botAutoReply != nil {
+					go h.botAutoReply(conv.ID, page.TenantID, postbackText)
+				}
 			}
 		}
 	}
