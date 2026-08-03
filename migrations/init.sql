@@ -457,19 +457,21 @@ CREATE INDEX IF NOT EXISTS idx_conversation_follow_ups_active ON conversation_fo
 CREATE TABLE IF NOT EXISTS greeting_messages (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-    line_account_id UUID NOT NULL REFERENCES line_accounts(id) ON DELETE CASCADE,
+    channel_type VARCHAR(50) NOT NULL DEFAULT 'line',
+    line_account_id UUID REFERENCES line_accounts(id) ON DELETE CASCADE,
+    facebook_page_id UUID REFERENCES facebook_pages(id) ON DELETE SET NULL,
     message_text TEXT NOT NULL DEFAULT '',
     image_url TEXT DEFAULT '',
+    quick_replies TEXT DEFAULT '[]',
     is_active BOOLEAN DEFAULT true,
+    cooldown_minutes INTEGER DEFAULT 0,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_greeting_messages_tenant_id ON greeting_messages(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_greeting_messages_line_account ON greeting_messages(line_account_id);
-
--- Add cooldown_minutes to greeting_messages
-ALTER TABLE greeting_messages ADD COLUMN IF NOT EXISTS cooldown_minutes INTEGER DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_greeting_messages_facebook_page ON greeting_messages(facebook_page_id);
 
 -- Greeting flow nodes
 CREATE TABLE IF NOT EXISTS greeting_flow_nodes (

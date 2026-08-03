@@ -13,11 +13,20 @@ import (
 
 type BotAutoReplyFunc func(conversationID, tenantID, customerMessage string)
 
+// GreetingFlowFunc checks if the incoming message matches a greeting flow trigger.
+// pageID is the internal facebook_pages.id (UUID). Returns true if the flow handled the message.
+type GreetingFlowFunc func(pageID, senderID, conversationID, messageText string) bool
+
+// GreetingSendFunc sends the greeting message for new conversations (cooldown checked internally).
+type GreetingSendFunc func(pageID, senderID, conversationID string) error
+
 type WebhookHandler struct {
 	repo         *Repository
 	hub          *realtime.Hub
 	r2           *storage.R2Storage
 	botAutoReply BotAutoReplyFunc
+	greetingFlow GreetingFlowFunc
+	greetingSend GreetingSendFunc
 }
 
 func NewWebhookHandler(repo *Repository, hub *realtime.Hub, r2 *storage.R2Storage) *WebhookHandler {
@@ -30,6 +39,11 @@ func NewWebhookHandler(repo *Repository, hub *realtime.Hub, r2 *storage.R2Storag
 
 func (h *WebhookHandler) SetBotAutoReply(fn BotAutoReplyFunc) {
 	h.botAutoReply = fn
+}
+
+func (h *WebhookHandler) SetGreetingHooks(flowFn GreetingFlowFunc, sendFn GreetingSendFunc) {
+	h.greetingFlow = flowFn
+	h.greetingSend = sendFn
 }
 
 type WebhookEvent struct {
@@ -202,8 +216,23 @@ func (h *WebhookHandler) Handle(c *fiber.Ctx) error {
 
 				log.Printf("Facebook webhook: received message from %s: %s", customerName, messageText)
 
+				// Greeting flow reply first — if matched, skip greeting + bot auto-reply
+				flowHandled := false
+				if h.greetingFlow != nil && messageText != "" && messageText != "[Image]" && messageText != "[Sticker]" {
+					flowHandled = h.greetingFlow(page.ID, senderID, conv.ID, messageText)
+				}
+
+				// Greeting message for new conversations / past cooldown (checked internally)
+				if !flowHandled && h.greetingSend != nil {
+					go func() {
+						if err := h.greetingSend(page.ID, senderID, conv.ID); err != nil {
+							log.Printf("[Greeting] Failed to send Facebook greeting for conversation %s: %v", conv.ID, err)
+						}
+					}()
+				}
+
 				// Bot auto-reply
-				if h.botAutoReply != nil && messageText != "" && messageText != "[Image]" && messageText != "[Sticker]" {
+				if !flowHandled && h.botAutoReply != nil && messageText != "" && messageText != "[Image]" && messageText != "[Sticker]" {
 					go h.botAutoReply(conv.ID, page.TenantID, messageText)
 				}
 			}

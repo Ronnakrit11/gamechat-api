@@ -15,6 +15,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/aiknowledge"
 	"github.com/ronnakrit/chat-api/internal/modules/appointment"
 	"github.com/ronnakrit/chat-api/internal/modules/booking"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/facebook"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/line"
 	"github.com/ronnakrit/chat-api/internal/modules/message"
 	"github.com/ronnakrit/chat-api/internal/modules/spabooking"
@@ -27,6 +28,7 @@ type Service struct {
 	repo               *Repository
 	nodeRepo           *NodeRepository
 	lineService        *line.Service
+	facebookRepo       *facebook.Repository
 	messageRepo        *message.Repository
 	hub                *realtime.Hub
 	telegramNotify     *telegramnotify.Service
@@ -36,6 +38,79 @@ type Service struct {
 	appointmentService *appointment.Service
 	spaBookingService  *spabooking.Service
 }
+
+// MessageSender abstracts channel-specific message sending for greeting flows.
+type MessageSender interface {
+	ChannelType() string
+	ChannelName() string
+	SendText(recipientID, text string, quickReplies []string) error
+	SendImage(recipientID, imageURL string) error
+	SendFlexMessage(recipientID, altText string, contents map[string]interface{}) error
+	GetUserName(userID string) string
+	TenantID() string
+}
+
+// lineSender implements MessageSender for LINE OA.
+type lineSender struct {
+	client  *line.Client
+	account *line.LineAccount
+}
+
+func (s *lineSender) ChannelType() string { return "line" }
+func (s *lineSender) ChannelName() string { return s.account.Name }
+func (s *lineSender) SendText(recipientID, text string, quickReplies []string) error {
+	if len(quickReplies) > 0 {
+		return s.client.PushMessageWithQuickReply(recipientID, text, quickReplies)
+	}
+	return s.client.PushMessage(recipientID, text)
+}
+func (s *lineSender) SendImage(recipientID, imageURL string) error {
+	return s.client.PushImageMessage(recipientID, imageURL)
+}
+func (s *lineSender) SendFlexMessage(recipientID, altText string, contents map[string]interface{}) error {
+	return s.client.PushFlexMessage(recipientID, altText, contents)
+}
+func (s *lineSender) GetUserName(userID string) string {
+	profile, err := s.client.GetProfile(userID)
+	if err == nil && profile.DisplayName != "" {
+		return profile.DisplayName
+	}
+	return "คุณพี่"
+}
+func (s *lineSender) TenantID() string { return s.account.TenantID }
+
+// facebookSender implements MessageSender for Facebook Pages.
+type facebookSender struct {
+	client *facebook.Client
+	page   *facebook.FacebookPage
+}
+
+func (s *facebookSender) ChannelType() string { return "facebook" }
+func (s *facebookSender) ChannelName() string { return s.page.Name }
+func (s *facebookSender) SendText(recipientID, text string, quickReplies []string) error {
+	if len(quickReplies) > 0 {
+		_, err := s.client.SendMessageWithQuickReplies(recipientID, text, quickReplies)
+		return err
+	}
+	_, err := s.client.SendMessage(recipientID, text)
+	return err
+}
+func (s *facebookSender) SendImage(recipientID, imageURL string) error {
+	_, err := s.client.SendImageMessage(recipientID, imageURL)
+	return err
+}
+func (s *facebookSender) SendFlexMessage(recipientID, altText string, contents map[string]interface{}) error {
+	_, err := s.client.SendMessage(recipientID, altText)
+	return err
+}
+func (s *facebookSender) GetUserName(userID string) string {
+	profile, err := s.client.GetUserProfile(userID)
+	if err == nil && profile.Name != "" {
+		return profile.Name
+	}
+	return "คุณพี่"
+}
+func (s *facebookSender) TenantID() string { return s.page.TenantID }
 
 func (s *Service) SetBookingService(svc *booking.Service) {
 	s.bookingService = svc
@@ -61,6 +136,10 @@ func NewService(repo *Repository, nodeRepo *NodeRepository, lineService *line.Se
 
 func (s *Service) SetTelegramNotifyService(tn *telegramnotify.Service) {
 	s.telegramNotify = tn
+}
+
+func (s *Service) SetFacebookRepository(repo *facebook.Repository) {
+	s.facebookRepo = repo
 }
 
 func (s *Service) SetAIKnowledgeService(aiKnowledge *aiknowledge.Service, openaiApiKey string) {
@@ -95,25 +174,39 @@ func (s *Service) Delete(tenantID, id string) error {
 	return s.repo.Delete(tenantID, id)
 }
 
-// Clone duplicates a greeting message and all its flow nodes to a new (or same) LINE account.
-func (s *Service) Clone(tenantID, sourceID, targetLineAccountID string) (*GreetingMessage, error) {
+// Clone duplicates a greeting message and all its flow nodes to a new (or same) channel account.
+func (s *Service) Clone(tenantID, sourceID, channelType, targetLineAccountID, targetFacebookPageID string) (*GreetingMessage, error) {
 	// Get source greeting
 	src, err := s.repo.Get(tenantID, sourceID)
 	if err != nil {
 		return nil, err
 	}
 
+	if channelType == "" {
+		channelType = src.ChannelType
+	}
+
 	// Create new greeting
 	newG := &GreetingMessage{
-		TenantID:      tenantID,
-		LineAccountID: targetLineAccountID,
-		MessageText:   src.MessageText,
-		ImageURL:      src.ImageURL,
-		QuickReplies:  src.QuickReplies,
-		IsActive:      false, // cloned as inactive
+		TenantID:       tenantID,
+		ChannelType:    channelType,
+		LineAccountID:  targetLineAccountID,
+		FacebookPageID: targetFacebookPageID,
+		MessageText:    src.MessageText,
+		ImageURL:       src.ImageURL,
+		QuickReplies:   src.QuickReplies,
+		IsActive:       false, // cloned as inactive
 	}
-	if targetLineAccountID == "" {
-		newG.LineAccountID = src.LineAccountID
+	if channelType == "line" {
+		if targetLineAccountID == "" {
+			newG.LineAccountID = src.LineAccountID
+		}
+		newG.FacebookPageID = ""
+	} else if channelType == "facebook" {
+		if targetFacebookPageID == "" {
+			newG.FacebookPageID = src.FacebookPageID
+		}
+		newG.LineAccountID = ""
 	}
 	newG.ID = uuid.New().String()
 	if err := s.repo.Create(newG); err != nil {
@@ -161,11 +254,34 @@ func (s *Service) Clone(tenantID, sourceID, targetLineAccountID string) (*Greeti
 
 // SendGreeting sends the greeting message to a new customer via LINE push message.
 // Called when a new conversation is created (first message from customer).
-// Supports {{name}} placeholder in message text — replaced with customer's LINE display name.
-// Also saves the message to DB and broadcasts via WebSocket so it appears in the UI.
-// Respects cooldown_minutes: if > 0, only sends if last message in conversation is older than cooldown.
 func (s *Service) SendGreeting(lineAccountID, customerID, conversationID string) error {
-	g, err := s.repo.GetActiveForLineAccount(lineAccountID)
+	account, err := s.lineService.GetByIDWithSecret(lineAccountID)
+	if err != nil {
+		log.Printf("[Greeting] Failed to get LINE account %s: %v", lineAccountID, err)
+		return err
+	}
+	sender := &lineSender{client: line.NewClient(account.AccessToken), account: account}
+	return s.sendGreetingInternal(sender, lineAccountID, customerID, conversationID)
+}
+
+// SendGreetingForFacebook sends the greeting message to a new customer via Facebook Messenger.
+func (s *Service) SendGreetingForFacebook(pageID, senderID, conversationID string) error {
+	if s.facebookRepo == nil {
+		return nil
+	}
+	page, err := s.facebookRepo.GetByIDWithToken(pageID)
+	if err != nil {
+		log.Printf("[Greeting] Failed to get Facebook page %s: %v", pageID, err)
+		return err
+	}
+	sender := &facebookSender{client: facebook.NewClient(page.PageAccessToken, page.PageID), page: page}
+	return s.sendGreetingInternal(sender, pageID, senderID, conversationID)
+}
+
+// sendGreetingInternal is the channel-agnostic greeting sender.
+// accountID is the LINE account ID or Facebook page ID (used for greeting lookup).
+func (s *Service) sendGreetingInternal(sender MessageSender, accountID, customerID, conversationID string) error {
+	g, err := s.repo.GetActiveForChannel(sender.ChannelType(), accountID)
 	if err != nil {
 		// No active greeting — not an error, just skip
 		return nil
@@ -213,36 +329,19 @@ func (s *Service) SendGreeting(lineAccountID, customerID, conversationID string)
 		return nil
 	}
 
-	account, err := s.lineService.GetByIDWithSecret(lineAccountID)
-	if err != nil {
-		log.Printf("[Greeting] Failed to get LINE account %s: %v", lineAccountID, err)
-		return err
-	}
+	// Fetch customer profile for name placeholder
+	customerName := sender.GetUserName(customerID)
 
-	client := line.NewClient(account.AccessToken)
-
-	// Fetch customer LINE profile for name placeholder
-	customerName := "คุณพี่"
-	profile, profileErr := client.GetProfile(customerID)
-	if profileErr == nil && profile.DisplayName != "" {
-		customerName = profile.DisplayName
-	}
+	tenantID := sender.TenantID()
 
 	if g.MessageText != "" {
 		// Replace {{name}} placeholder with actual customer name
 		msgText := strings.ReplaceAll(g.MessageText, "{{name}}", customerName)
 
 		// Send with or without quick replies
-		if len(g.QuickReplies) > 0 {
-			if err := client.PushMessageWithQuickReply(customerID, msgText, []string(g.QuickReplies)); err != nil {
-				log.Printf("[Greeting] Failed to push text with quick replies to %s: %v", customerID, err)
-				return err
-			}
-		} else {
-			if err := client.PushMessage(customerID, msgText); err != nil {
-				log.Printf("[Greeting] Failed to push text to %s: %v", customerID, err)
-				return err
-			}
+		if err := sender.SendText(customerID, msgText, []string(g.QuickReplies)); err != nil {
+			log.Printf("[Greeting] Failed to send text to %s: %v", customerID, err)
+			return err
 		}
 
 		// Save message to DB
@@ -260,7 +359,7 @@ func (s *Service) SendGreeting(lineAccountID, customerID, conversationID string)
 		}
 
 		// Broadcast via WebSocket
-		s.hub.BroadcastToTenant(account.TenantID, realtime.Message{
+		s.hub.BroadcastToTenant(tenantID, realtime.Message{
 			Type: "new_message",
 			Payload: map[string]interface{}{
 				"conversationId": conversationID,
@@ -270,8 +369,8 @@ func (s *Service) SendGreeting(lineAccountID, customerID, conversationID string)
 	}
 
 	if g.ImageURL != "" && g.ImageURL != "-" {
-		if err := client.PushImageMessage(customerID, g.ImageURL); err != nil {
-			log.Printf("[Greeting] Failed to push image to %s: %v", customerID, err)
+		if err := sender.SendImage(customerID, g.ImageURL); err != nil {
+			log.Printf("[Greeting] Failed to send image to %s: %v", customerID, err)
 		} else {
 			// Save image message to DB
 			now := time.Now()
@@ -288,7 +387,7 @@ func (s *Service) SendGreeting(lineAccountID, customerID, conversationID string)
 				log.Printf("[Greeting] Failed to save image message to DB: %v", err)
 			}
 
-			s.hub.BroadcastToTenant(account.TenantID, realtime.Message{
+			s.hub.BroadcastToTenant(tenantID, realtime.Message{
 				Type: "new_message",
 				Payload: map[string]interface{}{
 					"conversationId": conversationID,
@@ -317,7 +416,7 @@ func (s *Service) SendGreeting(lineAccountID, customerID, conversationID string)
 		}
 	}
 
-	log.Printf("[Greeting] Sent greeting to customer %s (%s) on LINE account %s", customerID, customerName, lineAccountID)
+	log.Printf("[Greeting] Sent greeting to customer %s (%s) on %s account %s", customerID, customerName, sender.ChannelType(), accountID)
 	return nil
 }
 
@@ -349,12 +448,36 @@ func (s *Service) DeleteNode(id string) error {
 // HandleFlowReply checks if an incoming message matches a flow node trigger.
 // Returns true if handled (sent next node), false if not in a flow or no match.
 func (s *Service) HandleFlowReply(lineAccountID, customerID, conversationID, messageText string) bool {
+	account, err := s.lineService.GetByIDWithSecret(lineAccountID)
+	if err != nil {
+		log.Printf("[GreetingFlow] Failed to get LINE account %s: %v", lineAccountID, err)
+		return false
+	}
+	sender := &lineSender{client: line.NewClient(account.AccessToken), account: account}
+	return s.handleFlowReplyInternal(sender, customerID, conversationID, messageText)
+}
+
+// HandleFlowReplyForFacebook checks if an incoming Facebook message matches a flow node trigger.
+func (s *Service) HandleFlowReplyForFacebook(pageID, senderID, conversationID, messageText string) bool {
+	if s.facebookRepo == nil {
+		return false
+	}
+	page, err := s.facebookRepo.GetByIDWithToken(pageID)
+	if err != nil {
+		log.Printf("[GreetingFlow] Failed to get Facebook page %s: %v", pageID, err)
+		return false
+	}
+	sender := &facebookSender{client: facebook.NewClient(page.PageAccessToken, page.PageID), page: page}
+	return s.handleFlowReplyInternal(sender, senderID, conversationID, messageText)
+}
+
+// handleFlowReplyInternal is the channel-agnostic flow reply handler.
+func (s *Service) handleFlowReplyInternal(sender MessageSender, customerID, conversationID, messageText string) bool {
+	accountID := sender.ChannelType() + ":" + sender.TenantID() // for logging only
 	session, err := s.nodeRepo.GetSession(conversationID)
 	if err != nil {
 		// No session — but check if there's an active greeting with root children matching this trigger
-		// This handles the case where session was deleted (e.g. after unmatched message or cooldown)
-		// but customer is pressing a quick reply button from the greeting message
-		g, gErr := s.repo.GetActiveForLineAccount(lineAccountID)
+		g, gErr := s.repo.GetActiveForChannel(sender.ChannelType(), channelAccountID(sender))
 		if gErr != nil {
 			return false
 		}
@@ -384,7 +507,7 @@ func (s *Service) HandleFlowReply(lineAccountID, customerID, conversationID, mes
 		if matched.NodeType == "book_appointment" {
 			session.CurrentNodeID = &matched.ID
 			s.nodeRepo.UpsertSession(session)
-			go s.handleBookingNode(lineAccountID, customerID, conversationID, messageText, matched, session)
+			go s.handleBookingNode(sender, customerID, conversationID, messageText, matched, session)
 			return true
 		}
 
@@ -395,7 +518,7 @@ func (s *Service) HandleFlowReply(lineAccountID, customerID, conversationID, mes
 			}
 		}
 		go func() {
-			if err := s.sendNodeMessage(lineAccountID, customerID, conversationID, targetNode); err != nil {
+			if err := s.sendNodeMessage(sender, customerID, conversationID, targetNode); err != nil {
 				log.Printf("[GreetingFlow] Failed to send node %s: %v", targetNode.ID, err)
 			}
 			session.CurrentNodeID = &targetNode.ID
@@ -414,7 +537,7 @@ func (s *Service) HandleFlowReply(lineAccountID, customerID, conversationID, mes
 		currentNode, nodeErr := s.nodeRepo.GetNode(*session.CurrentNodeID)
 		if nodeErr == nil && currentNode.NodeType == "book_appointment" {
 			log.Printf("[GreetingFlow] Continuing booking flow for conversation %s at step %s", conversationID, session.BookingContext.Step)
-			go s.handleBookingNode(lineAccountID, customerID, conversationID, messageText, currentNode, session)
+			go s.handleBookingNode(sender, customerID, conversationID, messageText, currentNode, session)
 			return true
 		}
 		if nodeErr != nil {
@@ -440,7 +563,7 @@ func (s *Service) HandleFlowReply(lineAccountID, customerID, conversationID, mes
 				// Check useAiReply — use AI knowledge to reply
 				if currentNode.UseAiReply {
 					log.Printf("[GreetingFlow] No children, UseAiReply enabled on node %s — generating AI reply for '%s'", currentNode.ID, messageText)
-					go s.handleAiReply(lineAccountID, customerID, conversationID, messageText, currentNode, session)
+					go s.handleAiReply(sender, customerID, conversationID, messageText, currentNode, session)
 					return true
 				}
 				// Check captureResponse — capture free-text input and notify Telegram
@@ -448,7 +571,7 @@ func (s *Service) HandleFlowReply(lineAccountID, customerID, conversationID, mes
 					log.Printf("[GreetingFlow] No children, CaptureResponse enabled on node %s — capturing '%s'", currentNode.ID, messageText)
 					// Delete session BEFORE goroutine so next message starts fresh flow
 					s.nodeRepo.DeleteSession(conversationID)
-					go s.handleCapturedResponse(lineAccountID, customerID, conversationID, currentNode, messageText)
+					go s.handleCapturedResponse(sender, customerID, conversationID, currentNode, messageText)
 					return true
 				}
 				// Check goToNodeId to jump back
@@ -457,7 +580,7 @@ func (s *Service) HandleFlowReply(lineAccountID, customerID, conversationID, mes
 					if jumpErr == nil {
 						log.Printf("[GreetingFlow] No children but current node has goToNodeId — jumping to %s", jumpNode.ID)
 						go func() {
-							if err := s.sendNodeMessage(lineAccountID, customerID, conversationID, jumpNode); err != nil {
+							if err := s.sendNodeMessage(sender, customerID, conversationID, jumpNode); err != nil {
 								log.Printf("[GreetingFlow] Failed to send jump node %s: %v", jumpNode.ID, err)
 							}
 							session.CurrentNodeID = &jumpNode.ID
@@ -496,14 +619,14 @@ func (s *Service) HandleFlowReply(lineAccountID, customerID, conversationID, mes
 				// Check useAiReply — use AI knowledge to reply
 				if currentNode.UseAiReply {
 					log.Printf("[GreetingFlow] UseAiReply enabled on node %s — generating AI reply for '%s'", currentNode.ID, messageText)
-					go s.handleAiReply(lineAccountID, customerID, conversationID, messageText, currentNode, session)
+					go s.handleAiReply(sender, customerID, conversationID, messageText, currentNode, session)
 					return true
 				}
 				// Check captureResponse — capture free-text input
 				if currentNode.CaptureResponse {
 					log.Printf("[GreetingFlow] CaptureResponse enabled on node %s — capturing '%s'", currentNode.ID, messageText)
 					s.nodeRepo.DeleteSession(conversationID)
-					go s.handleCapturedResponse(lineAccountID, customerID, conversationID, currentNode, messageText)
+					go s.handleCapturedResponse(sender, customerID, conversationID, currentNode, messageText)
 					return true
 				}
 			}
@@ -517,16 +640,15 @@ func (s *Service) HandleFlowReply(lineAccountID, customerID, conversationID, mes
 	if matched.NodeType == "book_appointment" {
 		session.CurrentNodeID = &matched.ID
 		s.nodeRepo.UpsertSession(session)
-		go s.handleBookingNode(lineAccountID, customerID, conversationID, messageText, matched, session)
+		go s.handleBookingNode(sender, customerID, conversationID, messageText, matched, session)
 		return true
 	}
 
 	// If matched node has useAiReply — show its own message and stay on this node
-	// (don't jump to goToNodeId yet; the jump happens after AI replies in handleAiReply)
 	if matched.UseAiReply {
 		log.Printf("[GreetingFlow] Node %s has useAiReply — showing node message and staying here", matched.ID)
 		go func() {
-			if err := s.sendNodeMessage(lineAccountID, customerID, conversationID, matched); err != nil {
+			if err := s.sendNodeMessage(sender, customerID, conversationID, matched); err != nil {
 				log.Printf("[GreetingFlow] Failed to send node %s: %v", matched.ID, err)
 			}
 			session.CurrentNodeID = &matched.ID
@@ -551,7 +673,7 @@ func (s *Service) HandleFlowReply(lineAccountID, customerID, conversationID, mes
 
 	// Send the target node's message
 	go func() {
-		if err := s.sendNodeMessage(lineAccountID, customerID, conversationID, targetNode); err != nil {
+		if err := s.sendNodeMessage(sender, customerID, conversationID, targetNode); err != nil {
 			log.Printf("[GreetingFlow] Failed to send node %s: %v", targetNode.ID, err)
 		}
 		// Update session to point to the target node
@@ -561,11 +683,23 @@ func (s *Service) HandleFlowReply(lineAccountID, customerID, conversationID, mes
 		}
 	}()
 
+	log.Printf("[GreetingFlow] Flow reply handled on %s account %s", sender.ChannelType(), accountID)
 	return true
 }
 
-// handleAiReply generates an AI reply using ai-knowledge files and sends it via LINE
-func (s *Service) handleAiReply(lineAccountID, customerID, conversationID, customerMessage string, currentNode *FlowNode, session *FlowSession) {
+// channelAccountID extracts the LINE account ID or Facebook page ID from the sender.
+func channelAccountID(sender MessageSender) string {
+	switch s := sender.(type) {
+	case *lineSender:
+		return s.account.ID
+	case *facebookSender:
+		return s.page.ID
+	}
+	return ""
+}
+
+// handleAiReply generates an AI reply using ai-knowledge files and sends it via the channel's MessageSender
+func (s *Service) handleAiReply(sender MessageSender, customerID, conversationID, customerMessage string, currentNode *FlowNode, session *FlowSession) {
 	if s.aiKnowledgeService == nil || s.openaiApiKey == "" {
 		log.Printf("[GreetingFlow] AI knowledge service or OpenAI API key not configured — skipping AI reply")
 		return
@@ -669,14 +803,8 @@ func (s *Service) handleAiReply(lineAccountID, customerID, conversationID, custo
 
 	log.Printf("[GreetingFlow] AI reply: %s", reply)
 
-	// Send reply via LINE
-	account, err := s.lineService.GetByIDWithSecret(lineAccountID)
-	if err != nil {
-		log.Printf("[GreetingFlow] Failed to get LINE account: %v", err)
-		return
-	}
-	lineClient := line.NewClient(account.AccessToken)
-	if err := lineClient.PushMessage(customerID, reply); err != nil {
+	// Send reply via channel sender
+	if err := sender.SendText(customerID, reply, nil); err != nil {
 		log.Printf("[GreetingFlow] Failed to send AI reply: %v", err)
 		return
 	}
@@ -696,7 +824,7 @@ func (s *Service) handleAiReply(lineAccountID, customerID, conversationID, custo
 	}
 
 	// Broadcast via WebSocket
-	s.hub.BroadcastToTenant(account.TenantID, realtime.Message{
+	s.hub.BroadcastToTenant(sender.TenantID(), realtime.Message{
 		Type: "new_message",
 		Payload: map[string]interface{}{
 			"conversationId": conversationID,
@@ -714,7 +842,7 @@ func (s *Service) handleAiReply(lineAccountID, customerID, conversationID, custo
 				log.Printf("[GreetingFlow] Failed to update session after AI reply: %v", err)
 			}
 			// Send the target node's message so user sees the menu again
-			if sendErr := s.sendNodeMessage(lineAccountID, customerID, conversationID, jumpNode); sendErr != nil {
+			if sendErr := s.sendNodeMessage(sender, customerID, conversationID, jumpNode); sendErr != nil {
 				log.Printf("[GreetingFlow] Failed to send jump node message after AI reply: %v", sendErr)
 			}
 		} else {
@@ -724,17 +852,18 @@ func (s *Service) handleAiReply(lineAccountID, customerID, conversationID, custo
 }
 
 // handleCapturedResponse captures user free-text response and sends Telegram notification
-func (s *Service) handleCapturedResponse(lineAccountID, customerID, conversationID string, currentNode *FlowNode, messageText string) {
-	// Get customer name + LINE OA name from conversation
+func (s *Service) handleCapturedResponse(sender MessageSender, customerID, conversationID string, currentNode *FlowNode, messageText string) {
+	// Get customer name + channel name from conversation
 	customerName := customerID
 	var tenantID string
-	var lineOAName string
+	var channelName string
 	row := s.nodeRepo.db.DB.QueryRow(`
-		SELECT c.customer_name, c.tenant_id, COALESCE(la.name, '')
+		SELECT c.customer_name, c.tenant_id, COALESCE(la.name, fp.name, '')
 		FROM conversations c
 		LEFT JOIN line_accounts la ON la.id = c.line_account_id
+		LEFT JOIN facebook_pages fp ON fp.id = c.facebook_page_id
 		WHERE c.id = $1`, conversationID)
-	if err := row.Scan(&customerName, &tenantID, &lineOAName); err != nil {
+	if err := row.Scan(&customerName, &tenantID, &channelName); err != nil {
 		log.Printf("[GreetingFlow] Failed to get customer info: %v", err)
 	}
 
@@ -772,7 +901,7 @@ func (s *Service) handleCapturedResponse(lineAccountID, customerID, conversation
 	// Build Telegram message in the requested format
 	titleName := greetingName
 	if titleName == "" {
-		titleName = lineOAName
+		titleName = channelName
 	}
 
 	// Build detail section based on registration method
@@ -821,7 +950,7 @@ func (s *Service) handleCapturedResponse(lineAccountID, customerID, conversation
 }
 
 // handleBookingNode handles multi-step booking flow for node_type="book_appointment"
-func (s *Service) handleBookingNode(lineAccountID, customerID, conversationID, messageText string, node *FlowNode, session *FlowSession) {
+func (s *Service) handleBookingNode(sender MessageSender, customerID, conversationID, messageText string, node *FlowNode, session *FlowSession) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("[BookingNode] PANIC recovered: %v", r)
@@ -833,13 +962,7 @@ func (s *Service) handleBookingNode(lineAccountID, customerID, conversationID, m
 		return
 	}
 
-	account, err := s.lineService.GetByIDWithSecret(lineAccountID)
-	if err != nil {
-		log.Printf("[BookingNode] failed to get LINE account: %v", err)
-		return
-	}
-	client := line.NewClient(account.AccessToken)
-	tenantID := account.TenantID
+	tenantID := sender.TenantID()
 	loc, _ := time.LoadLocation("Asia/Bangkok")
 
 	// Initialize or load booking context
@@ -851,10 +974,8 @@ func (s *Service) handleBookingNode(lineAccountID, customerID, conversationID, m
 	}
 
 	sendAndSave := func(text string, quickReplies []string) {
-		if len(quickReplies) > 0 {
-			client.PushMessageWithQuickReply(customerID, text, quickReplies)
-		} else {
-			client.PushMessage(customerID, text)
+		if err := sender.SendText(customerID, text, quickReplies); err != nil {
+			log.Printf("[BookingNode] Failed to send message: %v", err)
 		}
 		now := time.Now()
 		msg := &message.Message{
@@ -1006,13 +1127,13 @@ func (s *Service) handleBookingNode(lineAccountID, customerID, conversationID, m
 				TenantID:       tenantID,
 				ConversationID: conversationID,
 				Title:          "นัดหมาย: " + bc.Name,
-				Description:    "จองผ่าน LINE Bot",
+				Description:    "จองผ่าน Bot",
 				CustomerName:   bc.Name,
 				CustomerPhone:  bc.Phone,
 				StartTime:      startTime,
 				EndTime:        endTime,
-				ChannelType:    "line",
-				ChannelName:    account.Name,
+				ChannelType:    sender.ChannelType(),
+				ChannelName:    sender.ChannelName(),
 				Status:         "confirmed",
 			}
 			if createErr := s.bookingService.CreateBooking(tenantID, b); createErr != nil {
@@ -1027,9 +1148,9 @@ func (s *Service) handleBookingNode(lineAccountID, customerID, conversationID, m
 		// Delete flow session
 		s.nodeRepo.DeleteSession(conversationID)
 
-		// Send LINE Flex confirmation with confirm/reject buttons
+		// Send confirmation via channel sender (LINE Flex or Facebook text fallback)
 		flexContents := s.buildBookingFlexMessage(bc, recordID)
-		if flexErr := client.PushFlexMessage(customerID, "ยืนยันนัดหมาย", flexContents); flexErr != nil {
+		if flexErr := sender.SendFlexMessage(customerID, "ยืนยันนัดหมาย", flexContents); flexErr != nil {
 			log.Printf("[BookingNode] Failed to send Flex confirmation: %v", flexErr)
 			// Fallback: send plain text
 			confirmMsg := fmt.Sprintf(
@@ -1183,31 +1304,38 @@ func (s *Service) sendTelegramNotification(botToken, chatID, message string) {
 	}
 }
 
-// sendNodeMessage sends a flow node's content via LINE
-func (s *Service) sendNodeMessage(lineAccountID, customerID, conversationID string, node *FlowNode) error {
-	account, err := s.lineService.GetByIDWithSecret(lineAccountID)
-	if err != nil {
-		return err
-	}
-	client := line.NewClient(account.AccessToken)
+// sendNodeMessage sends a flow node's content via the channel's MessageSender
+func (s *Service) sendNodeMessage(sender MessageSender, customerID, conversationID string, node *FlowNode) error {
+	tenantID := sender.TenantID()
 
 	switch node.NodeType {
 	case "imagemap":
-		imgmap := &line.ImagemapMessage{
-			BaseURL:     node.ImagemapData.BaseURL,
-			AltText:     node.ImagemapData.AltText,
-			MessageText: node.ImagemapData.MessageText,
-			BaseSize:    line.ImagemapSize{Width: node.ImagemapData.BaseSize.Width, Height: node.ImagemapData.BaseSize.Height},
-		}
-		for _, a := range node.ImagemapData.Actions {
-			imgmap.Actions = append(imgmap.Actions, line.ImagemapAction{
-				Type: a.Type,
-				Text: a.Text,
-				Area: line.ImagemapArea{X: a.Area.X, Y: a.Area.Y, Width: a.Area.Width, Height: a.Area.Height},
-			})
-		}
-		if err := client.PushImagemapMessage(customerID, imgmap); err != nil {
-			return err
+		// Imagemap is LINE-specific; for Facebook, fall back to text with alt text
+		if sender.ChannelType() == "line" {
+			ls := sender.(*lineSender)
+			imgmap := &line.ImagemapMessage{
+				BaseURL:     node.ImagemapData.BaseURL,
+				AltText:     node.ImagemapData.AltText,
+				MessageText: node.ImagemapData.MessageText,
+				BaseSize:    line.ImagemapSize{Width: node.ImagemapData.BaseSize.Width, Height: node.ImagemapData.BaseSize.Height},
+			}
+			for _, a := range node.ImagemapData.Actions {
+				imgmap.Actions = append(imgmap.Actions, line.ImagemapAction{
+					Type: a.Type,
+					Text: a.Text,
+					Area: line.ImagemapArea{X: a.Area.X, Y: a.Area.Y, Width: a.Area.Width, Height: a.Area.Height},
+				})
+			}
+			if err := ls.client.PushImagemapMessage(customerID, imgmap); err != nil {
+				return err
+			}
+		} else {
+			// Facebook fallback: send alt text as plain text
+			if node.ImagemapData.AltText != "" {
+				if err := sender.SendText(customerID, node.ImagemapData.AltText, nil); err != nil {
+					return err
+				}
+			}
 		}
 		// Save to DB
 		now := time.Now()
@@ -1220,16 +1348,14 @@ func (s *Service) sendNodeMessage(lineAccountID, customerID, conversationID stri
 			Timestamp:      now,
 		}
 		s.messageRepo.Create(msg)
-		s.hub.BroadcastToTenant(account.TenantID, realtime.Message{
+		s.hub.BroadcastToTenant(tenantID, realtime.Message{
 			Type:    "new_message",
 			Payload: map[string]interface{}{"conversationId": conversationID, "message": msg},
 		})
 	default: // "text"
 		if node.MessageText != "" {
-			if len(node.QuickReplies) > 0 {
-				client.PushMessageWithQuickReply(customerID, node.MessageText, []string(node.QuickReplies))
-			} else {
-				client.PushMessage(customerID, node.MessageText)
+			if err := sender.SendText(customerID, node.MessageText, []string(node.QuickReplies)); err != nil {
+				return err
 			}
 			now := time.Now()
 			msg := &message.Message{
@@ -1241,13 +1367,15 @@ func (s *Service) sendNodeMessage(lineAccountID, customerID, conversationID stri
 				Timestamp:      now,
 			}
 			s.messageRepo.Create(msg)
-			s.hub.BroadcastToTenant(account.TenantID, realtime.Message{
+			s.hub.BroadcastToTenant(tenantID, realtime.Message{
 				Type:    "new_message",
 				Payload: map[string]interface{}{"conversationId": conversationID, "message": msg},
 			})
 		}
 		if node.ImageURL != "" && node.ImageURL != "-" {
-			client.PushImageMessage(customerID, node.ImageURL)
+			if err := sender.SendImage(customerID, node.ImageURL); err != nil {
+				log.Printf("[GreetingFlow] Failed to send node image: %v", err)
+			}
 		}
 	}
 

@@ -5,8 +5,8 @@ import (
 	"log"
 	"os"
 
-	"github.com/joho/godotenv"
 	"github.com/google/uuid"
+	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -313,6 +313,17 @@ CREATE TABLE IF NOT EXISTS platform_packages (
 			query: `
 ALTER TABLE users ADD COLUMN IF NOT EXISTS platform_package_id UUID REFERENCES platform_packages(id) ON DELETE SET NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS platform_package_expires_at TIMESTAMPTZ;
+`,
+		},
+		{
+			name: "alter greeting_messages add channel_type and facebook_page_id",
+			query: `
+ALTER TABLE greeting_messages ADD COLUMN IF NOT EXISTS channel_type VARCHAR(50) NOT NULL DEFAULT 'line';
+ALTER TABLE greeting_messages ADD COLUMN IF NOT EXISTS facebook_page_id UUID REFERENCES facebook_pages(id) ON DELETE SET NULL;
+ALTER TABLE greeting_messages ADD COLUMN IF NOT EXISTS quick_replies TEXT DEFAULT '[]';
+-- line_account_id must be nullable to support facebook-channel greetings
+ALTER TABLE greeting_messages ALTER COLUMN line_account_id DROP NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_greeting_messages_facebook_page ON greeting_messages(facebook_page_id);
 `,
 		},
 	}

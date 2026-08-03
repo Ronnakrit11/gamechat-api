@@ -643,7 +643,11 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	greetingService.SetTelegramNotifyService(telegramNotifyService)
 	greetingService.SetAIKnowledgeService(aiKnowledgeService, cfg.OpenAIAPIKey)
 	greetingService.SetBookingService(bookingService)
+	greetingService.SetFacebookRepository(facebookRepo)
 	greetingHandler := greeting.NewHandler(greetingService)
+
+	// Wire Facebook webhook greeting hooks
+	facebookWebhook.SetGreetingHooks(greetingService.HandleFlowReplyForFacebook, greetingService.SendGreetingForFacebook)
 
 	greetingGroup := api.Group("/greeting-messages", middleware.Protected(cfg.JWTSecret))
 	greetingGroup.Get("/", greetingHandler.List)

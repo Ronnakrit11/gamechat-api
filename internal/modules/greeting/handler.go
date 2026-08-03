@@ -13,7 +13,9 @@ func NewHandler(service *Service) *Handler {
 }
 
 type CreateRequest struct {
+	ChannelType     string   `json:"channelType"`
 	LineAccountID   string   `json:"lineAccountId"`
+	FacebookPageID  string   `json:"facebookPageId"`
 	MessageText     string   `json:"messageText"`
 	ImageURL        string   `json:"imageUrl"`
 	QuickReplies    []string `json:"quickReplies"`
@@ -21,7 +23,9 @@ type CreateRequest struct {
 }
 
 type UpdateRequest struct {
+	ChannelType     string   `json:"channelType"`
 	LineAccountID   string   `json:"lineAccountId"`
+	FacebookPageID  string   `json:"facebookPageId"`
 	MessageText     string   `json:"messageText"`
 	ImageURL        string   `json:"imageUrl"`
 	QuickReplies    []string `json:"quickReplies"`
@@ -49,13 +53,24 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"message": "Invalid request"})
 	}
 
-	if req.LineAccountID == "" || req.MessageText == "" {
-		return c.Status(400).JSON(fiber.Map{"message": "lineAccountId and messageText are required"})
+	if req.MessageText == "" {
+		return c.Status(400).JSON(fiber.Map{"message": "messageText is required"})
+	}
+	if req.ChannelType == "" {
+		req.ChannelType = "line"
+	}
+	if req.ChannelType == "line" && req.LineAccountID == "" {
+		return c.Status(400).JSON(fiber.Map{"message": "lineAccountId is required for LINE channel"})
+	}
+	if req.ChannelType == "facebook" && req.FacebookPageID == "" {
+		return c.Status(400).JSON(fiber.Map{"message": "facebookPageId is required for Facebook channel"})
 	}
 
 	g := &GreetingMessage{
 		TenantID:        tenantID,
+		ChannelType:     req.ChannelType,
 		LineAccountID:   req.LineAccountID,
+		FacebookPageID:  req.FacebookPageID,
 		MessageText:     req.MessageText,
 		ImageURL:        req.ImageURL,
 		QuickReplies:    QuickReplies(req.QuickReplies),
@@ -85,8 +100,14 @@ func (h *Handler) Update(c *fiber.Ctx) error {
 		return c.Status(404).JSON(fiber.Map{"message": "Greeting message not found"})
 	}
 
+	if req.ChannelType != "" {
+		existing.ChannelType = req.ChannelType
+	}
 	if req.LineAccountID != "" {
 		existing.LineAccountID = req.LineAccountID
+	}
+	if req.FacebookPageID != "" {
+		existing.FacebookPageID = req.FacebookPageID
 	}
 	if req.MessageText != "" {
 		existing.MessageText = req.MessageText
@@ -121,7 +142,9 @@ func (h *Handler) Delete(c *fiber.Ctx) error {
 
 // Clone handler — clone greeting + all flow nodes
 type CloneRequest struct {
-	LineAccountID string `json:"lineAccountId"`
+	ChannelType    string `json:"channelType"`
+	LineAccountID  string `json:"lineAccountId"`
+	FacebookPageID string `json:"facebookPageId"`
 }
 
 func (h *Handler) Clone(c *fiber.Ctx) error {
@@ -133,7 +156,7 @@ func (h *Handler) Clone(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"message": "Invalid request"})
 	}
 
-	cloned, err := h.service.Clone(tenantID, id, req.LineAccountID)
+	cloned, err := h.service.Clone(tenantID, id, req.ChannelType, req.LineAccountID, req.FacebookPageID)
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"message": "Failed to clone", "error": err.Error()})
 	}

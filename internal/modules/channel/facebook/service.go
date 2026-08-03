@@ -59,6 +59,10 @@ func (s *Service) GetByPageID(pageID string) (*FacebookPage, error) {
 	return s.repo.GetByPageID(pageID)
 }
 
+func (s *Service) GetByIDWithToken(id string) (*FacebookPage, error) {
+	return s.repo.GetByIDWithToken(id)
+}
+
 func (s *Service) Update(page *FacebookPage) error {
 	return s.repo.Update(page)
 }

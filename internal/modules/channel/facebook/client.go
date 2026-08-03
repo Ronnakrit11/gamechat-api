@@ -104,6 +104,89 @@ func (c *Client) SendMessage(recipientID, text string) (*SendMessageResponse, er
 	return &result, nil
 }
 
+type QuickReply struct {
+	ContentType string `json:"content_type"`
+	Title       string `json:"title"`
+	Payload     string `json:"payload"`
+}
+
+type SendMessageWithQuickRepliesRequest struct {
+	Recipient struct {
+		ID string `json:"id"`
+	} `json:"recipient"`
+	Message struct {
+		Text         string       `json:"text"`
+		QuickReplies []QuickReply `json:"quick_replies"`
+	} `json:"message"`
+	MessagingType string `json:"messaging_type"`
+}
+
+// SendMessageWithQuickReplies sends a text message with quick reply buttons.
+// Messenger allows up to 13 quick replies, title max 20 characters.
+func (c *Client) SendMessageWithQuickReplies(recipientID, text string, quickReplies []string) (*SendMessageResponse, error) {
+	if len(quickReplies) == 0 {
+		return c.SendMessage(recipientID, text)
+	}
+
+	url := fmt.Sprintf("%s/me/messages?access_token=%s", GraphAPIURL, c.PageAccessToken)
+
+	reqBody := SendMessageWithQuickRepliesRequest{
+		MessagingType: "RESPONSE",
+	}
+	reqBody.Recipient.ID = recipientID
+	reqBody.Message.Text = text
+	for i, qr := range quickReplies {
+		if i >= 13 {
+			break
+		}
+		title := qr
+		titleRunes := []rune(title)
+		if len(titleRunes) > 20 {
+			title = string(titleRunes[:20])
+		}
+		reqBody.Message.QuickReplies = append(reqBody.Message.QuickReplies, QuickReply{
+			ContentType: "text",
+			Title:       title,
+			Payload:     qr,
+		})
+	}
+
+	jsonBody, err := json.Marshal(reqBody)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal request: %w", err)
+	}
+
+	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonBody))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response: %w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		var errResp ErrorResponse
+		json.Unmarshal(body, &errResp)
+		return nil, fmt.Errorf("facebook API error: %s (code: %d)", errResp.Error.Message, errResp.Error.Code)
+	}
+
+	var result SendMessageResponse
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	return &result, nil
+}
+
 type SendImageMessageRequest struct {
 	Recipient struct {
 		ID string `json:"id"`
