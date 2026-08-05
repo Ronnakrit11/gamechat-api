@@ -11,7 +11,7 @@ import (
 
 const maxResponseBodyBytes = 1 << 20 // 1 MB
 
-const GraphAPIURL = "https://graph.facebook.com/v18.0"
+const GraphAPIURL = "https://graph.facebook.com/v21.0"
 
 type Client struct {
 	AccessToken        string

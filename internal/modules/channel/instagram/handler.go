@@ -201,7 +201,9 @@ func (h *Handler) GetOAuthURL(c *fiber.Ctx) error {
 		"https://www.facebook.com/v21.0/dialog/oauth?client_id=%s&redirect_uri=%s&scope=%s&response_type=code&state=%s",
 		clientID,
 		url.QueryEscape(redirectURI),
-		url.QueryEscape("instagram_business_basic,instagram_business_manage_messages,pages_show_list,pages_read_engagement"),
+		// Instagram API with Facebook Login scopes. The instagram_business_* names
+		// belong to Instagram Login (api.instagram.com) and are rejected here.
+		url.QueryEscape("instagram_basic,instagram_manage_messages,pages_show_list,pages_read_engagement,pages_manage_metadata"),
 		state,
 	)
 
@@ -303,7 +305,14 @@ func (h *Handler) OAuthCallback(c *fiber.Ctx) error {
 		})
 	}
 
-	pagesURL := fmt.Sprintf("https://graph.facebook.com/v21.0/me/accounts?fields=id,name,access_token,instagram_business_account&access_token=%s", tokenResp.AccessToken)
+	userAccessToken := tokenResp.AccessToken
+	if longLived, err := exchangeLongLivedToken(clientID, clientSecret, userAccessToken); err != nil {
+		log.Printf("Instagram OAuth: failed to get long-lived token, falling back to short-lived: %v", err)
+	} else {
+		userAccessToken = longLived
+	}
+
+	pagesURL := fmt.Sprintf("%s/me/accounts?fields=id,name,access_token,instagram_business_account&access_token=%s", GraphAPIURL, userAccessToken)
 	pagesResp, err := http.Get(pagesURL)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -329,7 +338,7 @@ func (h *Handler) OAuthCallback(c *fiber.Ctx) error {
 		}
 
 		igID := page.InstagramBusinessAccount.ID
-		igURL := fmt.Sprintf("https://graph.facebook.com/v21.0/%s?fields=id,username,name&access_token=%s", igID, page.AccessToken)
+		igURL := fmt.Sprintf("%s/%s?fields=id,username,name&access_token=%s", GraphAPIURL, igID, page.AccessToken)
 		igResp, err := http.Get(igURL)
 		if err != nil {
 			log.Printf("Instagram OAuth: failed to fetch IG account %s: %v", igID, err)
@@ -358,6 +367,13 @@ func (h *Handler) OAuthCallback(c *fiber.Ctx) error {
 		if err := h.service.Create(account); err != nil {
 			log.Printf("Instagram OAuth: failed to save account %s: %v", igInfo.Username, err)
 			continue
+		}
+
+		// Incoming DMs only arrive once the owning Page is subscribed.
+		if err := subscribePageWebhook(page.ID, page.AccessToken); err != nil {
+			log.Printf("Instagram OAuth: failed to subscribe webhook for page %s (@%s): %v", page.ID, igInfo.Username, err)
+		} else {
+			log.Printf("Instagram OAuth: subscribed webhook for page %s (@%s)", page.ID, igInfo.Username)
 		}
 
 		log.Printf("Instagram OAuth: connected account @%s (%s) for tenant %s", igInfo.Username, igInfo.ID, tenantID)
