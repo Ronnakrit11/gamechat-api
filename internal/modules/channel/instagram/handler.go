@@ -192,7 +192,7 @@ func (h *Handler) GetOAuthURL(c *fiber.Ctx) error {
 	}
 	redirectURI := os.Getenv("INSTAGRAM_REDIRECT_URI")
 	if redirectURI == "" {
-		redirectURI = "https://newchat-web.vercel.app/channels/instagram/callback"
+		redirectURI = "https://web.expert8sols.com/channels/instagram/callback"
 	}
 
 	state := fmt.Sprintf("%d", os.Getpid())
@@ -270,7 +270,7 @@ func (h *Handler) OAuthCallback(c *fiber.Ctx) error {
 	}
 	redirectURI := os.Getenv("INSTAGRAM_REDIRECT_URI")
 	if redirectURI == "" {
-		redirectURI = "https://newchat-web.vercel.app/channels/instagram/callback"
+		redirectURI = "https://web.expert8sols.com/channels/instagram/callback"
 	}
 
 	tokenURL := "https://graph.facebook.com/v21.0/oauth/access_token"
