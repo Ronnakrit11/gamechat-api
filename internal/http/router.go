@@ -705,6 +705,11 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	})
 
 	// =============================================
+	// Thai Traditional Medicine (TTM) Module Routes (routes_ttm.go)
+	// =============================================
+	setupTTMRoutes(api, db, cfg)
+
+	// =============================================
 	// ERP, CRM & Course Bundle Routes (routes_erp.go)
 	// =============================================
 	setupERPRoutes(api, db, cfg)

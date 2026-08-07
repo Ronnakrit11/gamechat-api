@@ -333,6 +333,287 @@ ALTER TABLE facebook_pages ADD COLUMN IF NOT EXISTS persistent_menu_enabled BOOL
 ALTER TABLE facebook_pages ADD COLUMN IF NOT EXISTS persistent_menu JSONB;
 `,
 		},
+		// =============================================
+		// Thai Traditional Medicine (TTM) Module
+		// =============================================
+		{
+			name: "ttm_records table",
+			query: `
+CREATE TABLE IF NOT EXISTS ttm_records (
+    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id         UUID NOT NULL,
+    patient_id        UUID NOT NULL,
+    record_number     VARCHAR(50) NOT NULL DEFAULT '',
+    visit_date        DATE NOT NULL DEFAULT CURRENT_DATE,
+    chief_complaint   TEXT DEFAULT '',
+    present_illness   TEXT DEFAULT '',
+    ttm_history       JSONB DEFAULT '{}',
+    dominant_element  VARCHAR(20) DEFAULT '',
+    ttm_symptoms      TEXT DEFAULT '',
+    diagnosis         TEXT DEFAULT '',
+    disease_group     VARCHAR(100) DEFAULT '',
+    soap_subjective   TEXT DEFAULT '',
+    soap_objective    TEXT DEFAULT '',
+    soap_assessment   TEXT DEFAULT '',
+    soap_plan         TEXT DEFAULT '',
+    status            VARCHAR(20) NOT NULL DEFAULT 'in_progress',
+    notes             TEXT DEFAULT '',
+    created_by        VARCHAR(255) DEFAULT '',
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ttm_records_tenant ON ttm_records(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_ttm_records_patient ON ttm_records(patient_id);
+CREATE INDEX IF NOT EXISTS idx_ttm_records_visit_date ON ttm_records(visit_date);
+`,
+		},
+		{
+			name: "ttm_record_images table",
+			query: `
+CREATE TABLE IF NOT EXISTS ttm_record_images (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    record_id   UUID NOT NULL REFERENCES ttm_records(id) ON DELETE CASCADE,
+    image_url   TEXT NOT NULL,
+    caption     TEXT DEFAULT '',
+    sort_order  INTEGER NOT NULL DEFAULT 0,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ttm_record_images_record ON ttm_record_images(record_id);
+`,
+		},
+		{
+			name: "ttm_treatment_types table",
+			query: `
+CREATE TABLE IF NOT EXISTS ttm_treatment_types (
+    id                   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id            UUID NOT NULL,
+    name                 VARCHAR(255) NOT NULL,
+    category             VARCHAR(20) NOT NULL DEFAULT 'thai',
+    default_duration_min INTEGER NOT NULL DEFAULT 60,
+    price                NUMERIC(10,2) NOT NULL DEFAULT 0,
+    is_active            BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ttm_treatment_types_tenant ON ttm_treatment_types(tenant_id);
+`,
+		},
+		{
+			name: "ttm_treatments table",
+			query: `
+CREATE TABLE IF NOT EXISTS ttm_treatments (
+    id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id          UUID NOT NULL,
+    record_id          UUID,
+    patient_id         UUID NOT NULL,
+    treatment_type_id  UUID,
+    duration_min       INTEGER NOT NULL DEFAULT 60,
+    positions          JSONB DEFAULT '[]',
+    therapist_id       VARCHAR(255) DEFAULT '',
+    notes              TEXT DEFAULT '',
+    treated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ttm_treatments_tenant ON ttm_treatments(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_ttm_treatments_patient ON ttm_treatments(patient_id);
+CREATE INDEX IF NOT EXISTS idx_ttm_treatments_record ON ttm_treatments(record_id);
+`,
+		},
+		{
+			name: "ttm_herbs table",
+			query: `
+CREATE TABLE IF NOT EXISTS ttm_herbs (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id    UUID NOT NULL,
+    name         VARCHAR(255) NOT NULL,
+    thai_name    VARCHAR(255) DEFAULT '',
+    properties   TEXT DEFAULT '',
+    unit         VARCHAR(50) DEFAULT '',
+    stock        INTEGER NOT NULL DEFAULT 0,
+    min_stock    INTEGER NOT NULL DEFAULT 0,
+    expiry_date  DATE,
+    is_active    BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ttm_herbs_tenant ON ttm_herbs(tenant_id);
+`,
+		},
+		{
+			name: "ttm_formulas and ttm_formula_items tables",
+			query: `
+CREATE TABLE IF NOT EXISTS ttm_formulas (
+    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id         UUID NOT NULL,
+    name              VARCHAR(255) NOT NULL,
+    formula_type      VARCHAR(20) NOT NULL DEFAULT 'standard',
+    indication        TEXT DEFAULT '',
+    usage_instruction TEXT DEFAULT '',
+    is_active         BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ttm_formulas_tenant ON ttm_formulas(tenant_id);
+
+CREATE TABLE IF NOT EXISTS ttm_formula_items (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    formula_id  UUID NOT NULL REFERENCES ttm_formulas(id) ON DELETE CASCADE,
+    herb_id     UUID,
+    amount      NUMERIC(10,2) NOT NULL DEFAULT 0,
+    unit        VARCHAR(50) DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ttm_formula_items_formula ON ttm_formula_items(formula_id);
+`,
+		},
+		{
+			name: "ttm_prescriptions and ttm_prescription_items tables",
+			query: `
+CREATE TABLE IF NOT EXISTS ttm_prescriptions (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id   UUID NOT NULL,
+    record_id   UUID,
+    patient_id  UUID NOT NULL,
+    doctor_id   VARCHAR(255) DEFAULT '',
+    status      VARCHAR(20) NOT NULL DEFAULT 'pending',
+    notes       TEXT DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ttm_prescriptions_tenant ON ttm_prescriptions(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_ttm_prescriptions_patient ON ttm_prescriptions(patient_id);
+
+CREATE TABLE IF NOT EXISTS ttm_prescription_items (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    prescription_id UUID NOT NULL REFERENCES ttm_prescriptions(id) ON DELETE CASCADE,
+    formula_id      UUID,
+    formula_name    VARCHAR(255) DEFAULT '',
+    herb_id         UUID,
+    herb_name       VARCHAR(255) DEFAULT '',
+    amount          NUMERIC(10,2) NOT NULL DEFAULT 0,
+    adjusted_amount NUMERIC(10,2) NOT NULL DEFAULT 0,
+    unit            VARCHAR(50) DEFAULT '',
+    usage_instruction TEXT DEFAULT '',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ttm_prescription_items_presc ON ttm_prescription_items(prescription_id);
+`,
+		},
+		{
+			name: "ttm_packages and related tables",
+			query: `
+CREATE TABLE IF NOT EXISTS ttm_packages (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id       UUID NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT DEFAULT '',
+    original_price  NUMERIC(10,2) NOT NULL DEFAULT 0,
+    selling_price   NUMERIC(10,2) NOT NULL DEFAULT 0,
+    total_sessions  INTEGER NOT NULL DEFAULT 0,
+    validity_days   INTEGER NOT NULL DEFAULT 0,
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ttm_packages_tenant ON ttm_packages(tenant_id);
+
+CREATE TABLE IF NOT EXISTS ttm_package_items (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    package_id          UUID NOT NULL REFERENCES ttm_packages(id) ON DELETE CASCADE,
+    treatment_type_id   UUID,
+    treatment_name      VARCHAR(255) DEFAULT '',
+    sessions            INTEGER NOT NULL DEFAULT 1,
+    sort_order          INTEGER NOT NULL DEFAULT 0,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ttm_package_items_package ON ttm_package_items(package_id);
+
+CREATE TABLE IF NOT EXISTS ttm_package_purchases (
+    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id         UUID NOT NULL,
+    package_id        UUID NOT NULL,
+    package_name      VARCHAR(255) DEFAULT '',
+    patient_id        UUID NOT NULL,
+    purchase_number   VARCHAR(50) NOT NULL DEFAULT '',
+    price_paid        NUMERIC(10,2) NOT NULL DEFAULT 0,
+    total_sessions    INTEGER NOT NULL DEFAULT 0,
+    used_sessions     INTEGER NOT NULL DEFAULT 0,
+    remaining_sessions INTEGER NOT NULL DEFAULT 0,
+    status            VARCHAR(20) NOT NULL DEFAULT 'active',
+    purchased_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at        TIMESTAMPTZ,
+    notes             TEXT DEFAULT '',
+    created_by        VARCHAR(255) DEFAULT '',
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ttm_package_purchases_tenant ON ttm_package_purchases(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_ttm_package_purchases_patient ON ttm_package_purchases(patient_id);
+
+CREATE TABLE IF NOT EXISTS ttm_package_usage_logs (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id           UUID NOT NULL,
+    purchase_id         UUID NOT NULL,
+    package_item_id     UUID,
+    treatment_type_id   UUID,
+    treatment_name      VARCHAR(255) DEFAULT '',
+    therapist_id        VARCHAR(255) DEFAULT '',
+    patient_id          UUID NOT NULL,
+    notes               TEXT DEFAULT '',
+    used_at             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by          VARCHAR(255) DEFAULT '',
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ttm_package_usage_logs_tenant ON ttm_package_usage_logs(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_ttm_package_usage_logs_purchase ON ttm_package_usage_logs(purchase_id);
+`,
+		},
+		{
+			name: "ttm_appointments table",
+			query: `
+CREATE TABLE IF NOT EXISTS ttm_appointments (
+    id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id             UUID NOT NULL,
+    patient_id            UUID NOT NULL,
+    appointment_type      VARCHAR(30) NOT NULL DEFAULT 'massage',
+    appointment_date      DATE NOT NULL DEFAULT CURRENT_DATE,
+    start_time            VARCHAR(10) DEFAULT '',
+    end_time              VARCHAR(10) DEFAULT '',
+    package_purchase_id   UUID,
+    therapist_id          VARCHAR(255) DEFAULT '',
+    status                VARCHAR(20) NOT NULL DEFAULT 'scheduled',
+    notes                 TEXT DEFAULT '',
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ttm_appointments_tenant ON ttm_appointments(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_ttm_appointments_patient ON ttm_appointments(patient_id);
+CREATE INDEX IF NOT EXISTS idx_ttm_appointments_date ON ttm_appointments(appointment_date);
+`,
+		},
+		{
+			name: "ttm_assessments table",
+			query: `
+CREATE TABLE IF NOT EXISTS ttm_assessments (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id     UUID NOT NULL,
+    patient_id    UUID NOT NULL,
+    record_id     UUID,
+    treatment_id  UUID,
+    phase         VARCHAR(10) NOT NULL DEFAULT 'pre',
+    pain_score    INTEGER NOT NULL DEFAULT 0,
+    rom_data      JSONB DEFAULT '{}',
+    notes         TEXT DEFAULT '',
+    assessed_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ttm_assessments_tenant ON ttm_assessments(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_ttm_assessments_patient ON ttm_assessments(patient_id);
+CREATE INDEX IF NOT EXISTS idx_ttm_assessments_record ON ttm_assessments(record_id);
+`,
+		},
 	}
 
 	for _, m := range queries {
