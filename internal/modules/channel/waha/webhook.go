@@ -32,16 +32,23 @@ type WebhookEvent struct {
 	Payload json.RawMessage `json:"payload"`
 }
 
+type MediaInfo struct {
+	URL      string `json:"url"`
+	Mimetype string `json:"mimetype,omitempty"`
+	Filename string `json:"filename,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
 type MessagePayload struct {
-	ID        string      `json:"id"`
-	Timestamp int64       `json:"timestamp"`
-	From      string      `json:"from"`
-	To        string      `json:"to"`
-	Body      string      `json:"body"`
-	FromMe    bool        `json:"fromMe"`
-	HasMedia  bool        `json:"hasMedia"`
-	MediaURL  string      `json:"mediaUrl,omitempty"`
-	Type      string      `json:"type"`
+	ID         string     `json:"id"`
+	Timestamp  int64      `json:"timestamp"`
+	From       string     `json:"from"`
+	To         string     `json:"to"`
+	Body       string     `json:"body"`
+	FromMe     bool       `json:"fromMe"`
+	HasMedia   bool       `json:"hasMedia"`
+	Media      *MediaInfo `json:"media,omitempty"`
+	Type       string     `json:"type"`
 	NotifyName string     `json:"notifyName,omitempty"`
 }
 
@@ -183,8 +190,8 @@ func (h *WebhookHandler) handleMessage(account *WAHAAccount, payload json.RawMes
 	// Prepare message content
 	messageText := msg.Body
 	var imageURL string
-	if msg.HasMedia && msg.MediaURL != "" {
-		imageURL = msg.MediaURL
+	if msg.HasMedia && msg.Media != nil && msg.Media.URL != "" {
+		imageURL = msg.Media.URL
 		if messageText == "" {
 			messageText = "[Media]"
 		}
