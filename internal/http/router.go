@@ -298,7 +298,7 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	wahaClient := waha.NewClient(cfg.WAHABaseURL, cfg.WAHAAPIKey)
 	wahaService := waha.NewService(wahaRepo, wahaClient)
 	wahaHandler := waha.NewHandler(wahaService, cfg.BackendURL)
-	wahaWebhook := waha.NewWebhookHandler(wahaRepo, hub, wahaClient)
+	wahaWebhook := waha.NewWebhookHandler(wahaRepo, hub, wahaClient, r2)
 
 	// Connect WAHA service to WhatsApp service for message sending
 	whatsappService.SetWAHAService(wahaService)

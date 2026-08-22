@@ -1,27 +1,34 @@
 package waha
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/ronnakrit/chat-api/internal/realtime"
+	"github.com/ronnakrit/chat-api/internal/storage"
 )
 
 type WebhookHandler struct {
 	repo   *Repository
 	hub    *realtime.Hub
 	client *Client
+	r2     *storage.R2Storage
 }
 
-func NewWebhookHandler(repo *Repository, hub *realtime.Hub, client *Client) *WebhookHandler {
+func NewWebhookHandler(repo *Repository, hub *realtime.Hub, client *Client, r2 *storage.R2Storage) *WebhookHandler {
 	return &WebhookHandler{
 		repo:   repo,
 		hub:    hub,
 		client: client,
+		r2:     r2,
 	}
 }
 
@@ -191,7 +198,21 @@ func (h *WebhookHandler) handleMessage(account *WAHAAccount, payload json.RawMes
 	messageText := msg.Body
 	var imageURL string
 	if msg.HasMedia && msg.Media != nil && msg.Media.URL != "" {
-		imageURL = msg.Media.URL
+		// WAHA's media.url only resolves inside the backend's own network
+		// (it's WAHA's internal base URL), so it's not viewable directly
+		// from the admin's browser. Re-host it on R2 like the other
+		// channels do, so the stored URL is publicly viewable.
+		if h.r2 != nil {
+			uploadedURL, err := h.downloadAndUploadMedia(msg.Media.URL)
+			if err != nil {
+				log.Printf("WAHA webhook: failed to re-host media: %v", err)
+			} else {
+				imageURL = uploadedURL
+			}
+		}
+		if imageURL == "" {
+			imageURL = msg.Media.URL
+		}
 		if messageText == "" {
 			messageText = "[Media]"
 		}
@@ -242,4 +263,40 @@ func (h *WebhookHandler) handleMessage(account *WAHAAccount, payload json.RawMes
 	})
 
 	log.Printf("WAHA webhook: received message from %s: %s", customerName, messageText)
+}
+
+// downloadAndUploadMedia fetches a media file from WAHA's internal file
+// server (authenticating with the WAHA API key if one is configured) and
+// re-uploads it to R2, returning a publicly viewable URL.
+func (h *WebhookHandler) downloadAndUploadMedia(mediaURL string) (string, error) {
+	req, err := http.NewRequest("GET", mediaURL, nil)
+	if err != nil {
+		return "", err
+	}
+	if h.client != nil && h.client.APIKey != "" {
+		req.Header.Set("X-Api-Key", h.client.APIKey)
+	}
+
+	httpClient := &http.Client{Timeout: 30 * time.Second}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("WAHA media download failed: status %d", resp.StatusCode)
+	}
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
+
+	contentType := resp.Header.Get("Content-Type")
+	if contentType == "" {
+		contentType = "image/jpeg"
+	}
+
+	return h.r2.UploadFile(context.Background(), data, contentType, "waha-media")
 }
