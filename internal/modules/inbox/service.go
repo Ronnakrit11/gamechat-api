@@ -62,8 +62,8 @@ func (s *Service) ListByUserID(userID, status string) ([]*Conversation, error) {
 	return conversations, nil
 }
 
-func (s *Service) ListForAdmin(tenantID string, lineAccountIDs, wasenderAccountIDs, tiktokshopAccountIDs, facebookPageIDs, instagramAccountIDs, telegramAccountIDs []string) ([]*Conversation, error) {
-	conversations, err := s.repo.ListForAdmin(tenantID, lineAccountIDs, wasenderAccountIDs, tiktokshopAccountIDs, facebookPageIDs, instagramAccountIDs, telegramAccountIDs)
+func (s *Service) ListForAdmin(tenantID string, lineAccountIDs, wasenderAccountIDs, tiktokshopAccountIDs, facebookPageIDs, instagramAccountIDs, telegramAccountIDs, wahaAccountIDs []string) ([]*Conversation, error) {
+	conversations, err := s.repo.ListForAdmin(tenantID, lineAccountIDs, wasenderAccountIDs, tiktokshopAccountIDs, facebookPageIDs, instagramAccountIDs, telegramAccountIDs, wahaAccountIDs)
 	if err != nil {
 		return nil, err
 	}

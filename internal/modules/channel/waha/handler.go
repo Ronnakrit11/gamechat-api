@@ -6,11 +6,12 @@ import (
 )
 
 type Handler struct {
-	service *Service
+	service    *Service
+	backendURL string
 }
 
-func NewHandler(service *Service) *Handler {
-	return &Handler{service: service}
+func NewHandler(service *Service, backendURL string) *Handler {
+	return &Handler{service: service, backendURL: backendURL}
 }
 
 type CreateRequest struct {
@@ -35,8 +36,13 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 		})
 	}
 
-	// Get webhook base URL from request
-	webhookBaseURL := c.BaseURL()
+	// Prefer the configured public backend URL so the webhook callback
+	// registered with WAHA doesn't depend on whatever host the admin's
+	// browser happened to call this endpoint through.
+	webhookBaseURL := h.backendURL
+	if webhookBaseURL == "" {
+		webhookBaseURL = c.BaseURL()
+	}
 
 	account, err := h.service.Create(tenantID, req.Name, webhookBaseURL)
 	if err != nil {

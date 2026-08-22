@@ -61,8 +61,9 @@ func (h *Handler) List(c *fiber.Ctx) error {
 		facebookIDs, _ := h.adminService.GetAssignedChannelIDs(userID, "facebook")
 		instagramIDs, _ := h.adminService.GetAssignedChannelIDs(userID, "instagram")
 		telegramIDs, _ := h.adminService.GetAssignedChannelIDs(userID, "telegram")
+		wahaIDs, _ := h.adminService.GetAssignedChannelIDs(userID, "waha")
 
-		conversations, err = h.service.ListForAdmin(tenantID, lineIDs, wasenderIDs, tiktokshopIDs, facebookIDs, instagramIDs, telegramIDs)
+		conversations, err = h.service.ListForAdmin(tenantID, lineIDs, wasenderIDs, tiktokshopIDs, facebookIDs, instagramIDs, telegramIDs, wahaIDs)
 	} else {
 		// Main user sees only their own channels' conversations
 		conversations, err = h.service.ListByUserID(userID, status)

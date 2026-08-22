@@ -3,6 +3,7 @@ package waha
 import (
 	"encoding/json"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -124,6 +125,14 @@ func (h *WebhookHandler) handleMessage(account *WAHAAccount, payload json.RawMes
 
 	// Skip messages sent by us
 	if msg.FromMe {
+		return
+	}
+
+	// Skip WhatsApp Channels/newsletters and broadcast lists — these are
+	// not real customer conversations (e.g. "58060022231186@lid" for a
+	// followed Channel, or the "status@broadcast" status updates feed).
+	if strings.HasSuffix(msg.From, "@lid") || strings.HasSuffix(msg.From, "@newsletter") || msg.From == "status@broadcast" {
+		log.Printf("WAHA webhook: skipping non-customer message from %s", msg.From)
 		return
 	}
 

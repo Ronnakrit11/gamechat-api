@@ -21,6 +21,8 @@ type Conversation struct {
 	LineAccountName       string            `json:"lineAccountName,omitempty"`
 	WhatsAppAccountID     string            `json:"whatsappAccountId,omitempty"`
 	WhatsAppAccountName   string            `json:"whatsappAccountName,omitempty"`
+	WAHAAccountID         string            `json:"wahaAccountId,omitempty"`
+	WAHAAccountName       string            `json:"wahaAccountName,omitempty"`
 	TikTokShopAccountID   string            `json:"tiktokShopAccountId,omitempty"`
 	TikTokShopAccountName string            `json:"tiktokShopAccountName,omitempty"`
 	FacebookPageID        string            `json:"facebookPageId,omitempty"`
@@ -57,26 +59,27 @@ func NewRepository(db *storage.Postgres) *Repository {
 	return r
 }
 
-func (r *Repository) ListForAdmin(tenantID string, lineAccountIDs, wasenderAccountIDs, tiktokshopAccountIDs, facebookPageIDs, instagramAccountIDs, telegramAccountIDs []string) ([]*Conversation, error) {
+func (r *Repository) ListForAdmin(tenantID string, lineAccountIDs, wasenderAccountIDs, tiktokshopAccountIDs, facebookPageIDs, instagramAccountIDs, telegramAccountIDs, wahaAccountIDs []string) ([]*Conversation, error) {
 	query := `
-		SELECT c.id, c.tenant_id, 
+		SELECT c.id, c.tenant_id,
 		       COALESCE(c.line_account_id::text, ''), COALESCE(la.name, ''),
-		       COALESCE(COALESCE(c.whatsapp_account_id, c.wasender_account_id)::text, ''), 
+		       COALESCE(COALESCE(c.whatsapp_account_id, c.wasender_account_id)::text, ''),
 		       COALESCE(COALESCE(wa.name, ws.name), ''),
 		       COALESCE(c.tiktok_shop_account_id::text, ''), COALESCE(ts.name, ''),
 		       COALESCE(c.facebook_page_id::text, ''), COALESCE(fp.page_name, ''),
 		       COALESCE(c.instagram_account_id::text, ''), COALESCE(ig.name, ''),
 		       COALESCE(c.telegram_account_id::text, ''), COALESCE(tg.name, ''),
-		       COALESCE(c.platform, CASE 
-		           WHEN c.line_account_id IS NOT NULL THEN 'line' 
-		           WHEN c.wasender_account_id IS NOT NULL THEN 'wasender' 
+		       COALESCE(c.waha_account_id::text, ''), COALESCE(wah.name, ''),
+		       COALESCE(c.platform, CASE
+		           WHEN c.line_account_id IS NOT NULL THEN 'line'
+		           WHEN c.wasender_account_id IS NOT NULL THEN 'wasender'
 		           WHEN c.tiktok_shop_account_id IS NOT NULL THEN 'tiktokshop'
 		           WHEN c.facebook_page_id IS NOT NULL THEN 'facebook'
 		           WHEN c.instagram_account_id IS NOT NULL THEN 'instagram'
 		           WHEN c.telegram_account_id IS NOT NULL THEN 'telegram'
 		           ELSE 'whatsapp' END) as platform,
 		       c.customer_id, c.customer_name, COALESCE(c.custom_name, ''),
-		       COALESCE(c.customer_avatar, ''), COALESCE(c.last_message, ''), 
+		       COALESCE(c.customer_avatar, ''), COALESCE(c.last_message, ''),
 		       COALESCE(c.last_message_at, c.created_at), c.unread_count, c.status,
 		       COALESCE(c.is_group, false), COALESCE(c.group_id, ''),
 		       COALESCE(c.bot_enabled, false),
@@ -90,6 +93,7 @@ func (r *Repository) ListForAdmin(tenantID string, lineAccountIDs, wasenderAccou
 		LEFT JOIN facebook_pages fp ON c.facebook_page_id = fp.id
 		LEFT JOIN instagram_accounts ig ON c.instagram_account_id = ig.id
 		LEFT JOIN telegram_accounts tg ON c.telegram_account_id = tg.id
+		LEFT JOIN waha_accounts wah ON c.waha_account_id = wah.id
 		WHERE c.tenant_id = $1
 	`
 	args := []interface{}{tenantID}
@@ -134,6 +138,12 @@ func (r *Repository) ListForAdmin(tenantID string, lineAccountIDs, wasenderAccou
 		argIndex++
 	}
 
+	for _, id := range wahaAccountIDs {
+		channelConditions = append(channelConditions, "c.waha_account_id = $"+itoa(argIndex))
+		args = append(args, id)
+		argIndex++
+	}
+
 	if len(channelConditions) > 0 {
 		query += " AND (" + joinStrings(channelConditions, " OR ") + ")"
 	} else {
@@ -160,6 +170,7 @@ func (r *Repository) ListForAdmin(tenantID string, lineAccountIDs, wasenderAccou
 			&conv.FacebookPageID, &conv.FacebookPageName,
 			&conv.InstagramAccountID, &conv.InstagramAccountName,
 			&conv.TelegramAccountID, &conv.TelegramAccountName,
+			&conv.WAHAAccountID, &conv.WAHAAccountName,
 			&conv.Platform,
 			&conv.CustomerID, &conv.CustomerName, &conv.CustomName, &conv.CustomerAvatar,
 			&conv.LastMessage, &conv.LastMessageAt, &conv.UnreadCount,
@@ -192,24 +203,25 @@ func joinStrings(strs []string, sep string) string {
 
 func (r *Repository) ListByUserID(userID, status string) ([]*Conversation, error) {
 	query := `
-		SELECT c.id, c.tenant_id, 
+		SELECT c.id, c.tenant_id,
 		       COALESCE(c.line_account_id::text, ''), COALESCE(la.name, ''),
-		       COALESCE(COALESCE(c.whatsapp_account_id, c.wasender_account_id)::text, ''), 
+		       COALESCE(COALESCE(c.whatsapp_account_id, c.wasender_account_id)::text, ''),
 		       COALESCE(COALESCE(wa.name, ws.name), ''),
 		       COALESCE(c.tiktok_shop_account_id::text, ''), COALESCE(ts.name, ''),
 		       COALESCE(c.facebook_page_id::text, ''), COALESCE(fp.page_name, ''),
 		       COALESCE(c.instagram_account_id::text, ''), COALESCE(ig.name, ''),
 		       COALESCE(c.telegram_account_id::text, ''), COALESCE(tg.name, ''),
-		       COALESCE(c.platform, CASE 
-		           WHEN c.line_account_id IS NOT NULL THEN 'line' 
-		           WHEN c.wasender_account_id IS NOT NULL THEN 'wasender' 
+		       COALESCE(c.waha_account_id::text, ''), COALESCE(wah.name, ''),
+		       COALESCE(c.platform, CASE
+		           WHEN c.line_account_id IS NOT NULL THEN 'line'
+		           WHEN c.wasender_account_id IS NOT NULL THEN 'wasender'
 		           WHEN c.tiktok_shop_account_id IS NOT NULL THEN 'tiktokshop'
 		           WHEN c.facebook_page_id IS NOT NULL THEN 'facebook'
 		           WHEN c.instagram_account_id IS NOT NULL THEN 'instagram'
 		           WHEN c.telegram_account_id IS NOT NULL THEN 'telegram'
 		           ELSE 'whatsapp' END) as platform,
 		       c.customer_id, c.customer_name, COALESCE(c.custom_name, ''),
-		       COALESCE(c.customer_avatar, ''), COALESCE(c.last_message, ''), 
+		       COALESCE(c.customer_avatar, ''), COALESCE(c.last_message, ''),
 		       COALESCE(c.last_message_at, c.created_at), c.unread_count, c.status,
 		       COALESCE(c.is_group, false), COALESCE(c.group_id, ''),
 		       COALESCE(c.bot_enabled, false),
@@ -223,11 +235,13 @@ func (r *Repository) ListByUserID(userID, status string) ([]*Conversation, error
 		LEFT JOIN facebook_pages fp ON c.facebook_page_id = fp.id
 		LEFT JOIN instagram_accounts ig ON c.instagram_account_id = ig.id
 		LEFT JOIN telegram_accounts tg ON c.telegram_account_id = tg.id
+		LEFT JOIN waha_accounts wah ON c.waha_account_id = wah.id
 		WHERE (
-			la.user_id = $1 OR 
-			fp.user_id = $1 OR 
-			ig.user_id = $1 OR 
-			wa.user_id = $1 OR 
+			la.user_id = $1 OR
+			fp.user_id = $1 OR
+			ig.user_id = $1 OR
+			wa.user_id = $1 OR
+			wah.user_id = $1 OR
 			tg.owner_user_id = $1
 		)
 	`
@@ -258,6 +272,7 @@ func (r *Repository) ListByUserID(userID, status string) ([]*Conversation, error
 			&conv.FacebookPageID, &conv.FacebookPageName,
 			&conv.InstagramAccountID, &conv.InstagramAccountName,
 			&conv.TelegramAccountID, &conv.TelegramAccountName,
+			&conv.WAHAAccountID, &conv.WAHAAccountName,
 			&conv.Platform,
 			&conv.CustomerID, &conv.CustomerName, &conv.CustomName, &conv.CustomerAvatar,
 			&conv.LastMessage, &conv.LastMessageAt, &conv.UnreadCount,
