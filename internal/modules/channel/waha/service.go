@@ -16,7 +16,7 @@ func NewService(repo *Repository, client *Client) *Service {
 	}
 }
 
-func (s *Service) Create(tenantID, name, webhookBaseURL string) (*WAHAAccount, error) {
+func (s *Service) Create(tenantID, userID, name, webhookBaseURL string) (*WAHAAccount, error) {
 	// WAHA Core only supports 'default' session
 	sessionName := "default"
 	webhookURL := fmt.Sprintf("%s/webhook/waha/%s", webhookBaseURL, sessionName)
@@ -41,6 +41,7 @@ func (s *Service) Create(tenantID, name, webhookBaseURL string) (*WAHAAccount, e
 	// Save to database
 	account := &WAHAAccount{
 		TenantID:    tenantID,
+		UserID:      userID,
 		Name:        name,
 		SessionName: sessionName,
 		Status:      "pending",

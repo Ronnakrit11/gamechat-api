@@ -9,6 +9,7 @@ import (
 type WAHAAccount struct {
 	ID          string    `json:"id" db:"id"`
 	TenantID    string    `json:"tenantId" db:"tenant_id"`
+	UserID      string    `json:"userId" db:"user_id"`
 	Name        string    `json:"name" db:"name"`
 	SessionName string    `json:"sessionName" db:"session_name"`
 	PhoneNumber string    `json:"phoneNumber" db:"phone_number"`
@@ -42,12 +43,13 @@ func NewRepository(db *storage.Postgres) *Repository {
 
 func (r *Repository) Create(account *WAHAAccount) error {
 	query := `
-		INSERT INTO waha_accounts (id, tenant_id, name, session_name, phone_number, status, created_at, updated_at)
-		VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, NOW(), NOW())
+		INSERT INTO waha_accounts (id, tenant_id, user_id, name, session_name, phone_number, status, created_at, updated_at)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, NOW(), NOW())
 		RETURNING id, created_at, updated_at
 	`
 	return r.db.DB.QueryRow(query,
 		account.TenantID,
+		account.UserID,
 		account.Name,
 		account.SessionName,
 		account.PhoneNumber,
@@ -57,7 +59,7 @@ func (r *Repository) Create(account *WAHAAccount) error {
 
 func (r *Repository) List(tenantID string) ([]*WAHAAccount, error) {
 	query := `
-		SELECT id, tenant_id, name, session_name, phone_number, status, created_at, updated_at
+		SELECT id, tenant_id, COALESCE(user_id::text, ''), name, session_name, phone_number, status, created_at, updated_at
 		FROM waha_accounts
 		WHERE tenant_id = $1
 		ORDER BY created_at DESC
@@ -74,6 +76,7 @@ func (r *Repository) List(tenantID string) ([]*WAHAAccount, error) {
 		err := rows.Scan(
 			&account.ID,
 			&account.TenantID,
+			&account.UserID,
 			&account.Name,
 			&account.SessionName,
 			&account.PhoneNumber,
@@ -92,7 +95,7 @@ func (r *Repository) List(tenantID string) ([]*WAHAAccount, error) {
 
 func (r *Repository) GetByID(id string) (*WAHAAccount, error) {
 	query := `
-		SELECT id, tenant_id, name, session_name, phone_number, status, created_at, updated_at
+		SELECT id, tenant_id, COALESCE(user_id::text, ''), name, session_name, phone_number, status, created_at, updated_at
 		FROM waha_accounts
 		WHERE id = $1
 	`
@@ -100,6 +103,7 @@ func (r *Repository) GetByID(id string) (*WAHAAccount, error) {
 	err := r.db.DB.QueryRow(query, id).Scan(
 		&account.ID,
 		&account.TenantID,
+		&account.UserID,
 		&account.Name,
 		&account.SessionName,
 		&account.PhoneNumber,
@@ -115,7 +119,7 @@ func (r *Repository) GetByID(id string) (*WAHAAccount, error) {
 
 func (r *Repository) GetBySessionName(sessionName string) (*WAHAAccount, error) {
 	query := `
-		SELECT id, tenant_id, name, session_name, phone_number, status, created_at, updated_at
+		SELECT id, tenant_id, COALESCE(user_id::text, ''), name, session_name, phone_number, status, created_at, updated_at
 		FROM waha_accounts
 		WHERE session_name = $1
 	`
@@ -123,6 +127,7 @@ func (r *Repository) GetBySessionName(sessionName string) (*WAHAAccount, error) 
 	err := r.db.DB.QueryRow(query, sessionName).Scan(
 		&account.ID,
 		&account.TenantID,
+		&account.UserID,
 		&account.Name,
 		&account.SessionName,
 		&account.PhoneNumber,

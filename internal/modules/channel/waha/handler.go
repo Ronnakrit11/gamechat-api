@@ -20,6 +20,7 @@ type CreateRequest struct {
 
 func (h *Handler) Create(c *fiber.Ctx) error {
 	tenantID := middleware.GetTenantID(c)
+	userID := middleware.GetUserID(c)
 
 	var req CreateRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -44,7 +45,7 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 		webhookBaseURL = c.BaseURL()
 	}
 
-	account, err := h.service.Create(tenantID, req.Name, webhookBaseURL)
+	account, err := h.service.Create(tenantID, userID, req.Name, webhookBaseURL)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error":   true,
