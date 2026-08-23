@@ -176,9 +176,16 @@ func (s *Service) DeleteAccount(id string) error {
 // package row instead of creating duplicates.
 const trialPackageName = "Trial 7 วัน"
 
-// getOrCreateTrialPackage returns the well-known trial package, creating it
-// (7 days, every module enabled) the first time a Google sign-up needs it.
+// getOrCreateTrialPackage returns the package to grant new Google sign-ups:
+// whichever package an owner has marked as the default trial in Platform
+// Packages, if any. Only when none has been designated does it fall back to
+// auto-creating a catch-all "Trial 7 วัน" package with every module enabled,
+// so Google Sign-In still works out of the box before an owner configures one.
 func (s *Service) getOrCreateTrialPackage() (*Package, error) {
+	if pkg, err := s.repo.GetDefaultTrialPackage(); err == nil {
+		return pkg, nil
+	}
+
 	if pkg, err := s.repo.GetPackageByName(trialPackageName); err == nil {
 		return pkg, nil
 	}
@@ -189,11 +196,12 @@ func (s *Service) getOrCreateTrialPackage() (*Package, error) {
 	}
 
 	pkg := &Package{
-		Name:         trialPackageName,
-		Description:  "แพ็กเกจทดลองใช้งานฟรี 7 วัน สำหรับผู้สมัครใหม่ผ่าน Google",
-		DurationDays: 7,
-		Modules:      allModules,
-		IsActive:     true,
+		Name:           trialPackageName,
+		Description:    "แพ็กเกจทดลองใช้งานฟรี 7 วัน สำหรับผู้สมัครใหม่ผ่าน Google",
+		DurationDays:   7,
+		Modules:        allModules,
+		IsActive:       true,
+		IsDefaultTrial: true,
 	}
 	if err := s.repo.CreatePackage(pkg); err != nil {
 		return nil, err

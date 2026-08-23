@@ -16,7 +16,7 @@ const PlatformTenantID = "00000000-0000-0000-0000-000000000001"
 
 func (r *Repository) ListPackages() ([]*Package, error) {
 	rows, err := r.db.DB.Query(`
-		SELECT id, name, COALESCE(description, ''), duration_days, COALESCE(modules, '{}'), is_active, created_at, updated_at
+		SELECT id, name, COALESCE(description, ''), duration_days, COALESCE(modules, '{}'), is_active, COALESCE(is_default_trial, false), created_at, updated_at
 		FROM platform_packages
 		ORDER BY created_at DESC
 	`)
@@ -28,7 +28,7 @@ func (r *Repository) ListPackages() ([]*Package, error) {
 	var packages []*Package
 	for rows.Next() {
 		p := &Package{}
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.DurationDays, pq.Array(&p.Modules), &p.IsActive, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.DurationDays, pq.Array(&p.Modules), &p.IsActive, &p.IsDefaultTrial, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, err
 		}
 		packages = append(packages, p)
@@ -39,13 +39,35 @@ func (r *Repository) ListPackages() ([]*Package, error) {
 func (r *Repository) GetPackage(id string) (*Package, error) {
 	p := &Package{}
 	err := r.db.DB.QueryRow(`
-		SELECT id, name, COALESCE(description, ''), duration_days, COALESCE(modules, '{}'), is_active, created_at, updated_at
+		SELECT id, name, COALESCE(description, ''), duration_days, COALESCE(modules, '{}'), is_active, COALESCE(is_default_trial, false), created_at, updated_at
 		FROM platform_packages WHERE id = $1
-	`, id).Scan(&p.ID, &p.Name, &p.Description, &p.DurationDays, pq.Array(&p.Modules), &p.IsActive, &p.CreatedAt, &p.UpdatedAt)
+	`, id).Scan(&p.ID, &p.Name, &p.Description, &p.DurationDays, pq.Array(&p.Modules), &p.IsActive, &p.IsDefaultTrial, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
 	return p, nil
+}
+
+// GetDefaultTrialPackage returns the package an owner has designated (via the
+// "is_default_trial" toggle in Platform Packages) as the one to auto-assign
+// to new Google sign-ups.
+func (r *Repository) GetDefaultTrialPackage() (*Package, error) {
+	p := &Package{}
+	err := r.db.DB.QueryRow(`
+		SELECT id, name, COALESCE(description, ''), duration_days, COALESCE(modules, '{}'), is_active, COALESCE(is_default_trial, false), created_at, updated_at
+		FROM platform_packages WHERE is_default_trial = true LIMIT 1
+	`).Scan(&p.ID, &p.Name, &p.Description, &p.DurationDays, pq.Array(&p.Modules), &p.IsActive, &p.IsDefaultTrial, &p.CreatedAt, &p.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// clearDefaultTrial unsets the is_default_trial flag on every package so at
+// most one package can carry it at a time.
+func (r *Repository) clearDefaultTrial() error {
+	_, err := r.db.DB.Exec(`UPDATE platform_packages SET is_default_trial = false WHERE is_default_trial = true`)
+	return err
 }
 
 func (r *Repository) CreatePackage(p *Package) error {
@@ -55,10 +77,15 @@ func (r *Repository) CreatePackage(p *Package) error {
 	if p.Modules == nil {
 		p.Modules = []string{}
 	}
+	if p.IsDefaultTrial {
+		if err := r.clearDefaultTrial(); err != nil {
+			return err
+		}
+	}
 	_, err := r.db.DB.Exec(`
-		INSERT INTO platform_packages (id, name, description, duration_days, modules, is_active, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-	`, p.ID, p.Name, p.Description, p.DurationDays, pq.Array(p.Modules), p.IsActive, p.CreatedAt, p.UpdatedAt)
+		INSERT INTO platform_packages (id, name, description, duration_days, modules, is_active, is_default_trial, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+	`, p.ID, p.Name, p.Description, p.DurationDays, pq.Array(p.Modules), p.IsActive, p.IsDefaultTrial, p.CreatedAt, p.UpdatedAt)
 	return err
 }
 
@@ -67,11 +94,16 @@ func (r *Repository) UpdatePackage(p *Package) error {
 	if p.Modules == nil {
 		p.Modules = []string{}
 	}
+	if p.IsDefaultTrial {
+		if err := r.clearDefaultTrial(); err != nil {
+			return err
+		}
+	}
 	_, err := r.db.DB.Exec(`
 		UPDATE platform_packages
-		SET name = $1, description = $2, duration_days = $3, modules = $4, is_active = $5, updated_at = $6
-		WHERE id = $7
-	`, p.Name, p.Description, p.DurationDays, pq.Array(p.Modules), p.IsActive, p.UpdatedAt, p.ID)
+		SET name = $1, description = $2, duration_days = $3, modules = $4, is_active = $5, is_default_trial = $6, updated_at = $7
+		WHERE id = $8
+	`, p.Name, p.Description, p.DurationDays, pq.Array(p.Modules), p.IsActive, p.IsDefaultTrial, p.UpdatedAt, p.ID)
 	return err
 }
 
@@ -80,9 +112,9 @@ func (r *Repository) UpdatePackage(p *Package) error {
 func (r *Repository) GetPackageByName(name string) (*Package, error) {
 	p := &Package{}
 	err := r.db.DB.QueryRow(`
-		SELECT id, name, COALESCE(description, ''), duration_days, COALESCE(modules, '{}'), is_active, created_at, updated_at
+		SELECT id, name, COALESCE(description, ''), duration_days, COALESCE(modules, '{}'), is_active, COALESCE(is_default_trial, false), created_at, updated_at
 		FROM platform_packages WHERE name = $1
-	`, name).Scan(&p.ID, &p.Name, &p.Description, &p.DurationDays, pq.Array(&p.Modules), &p.IsActive, &p.CreatedAt, &p.UpdatedAt)
+	`, name).Scan(&p.ID, &p.Name, &p.Description, &p.DurationDays, pq.Array(&p.Modules), &p.IsActive, &p.IsDefaultTrial, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}

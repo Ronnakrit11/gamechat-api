@@ -7,14 +7,15 @@ import (
 )
 
 type Package struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Description  string    `json:"description"`
-	DurationDays int       `json:"durationDays"`
-	Modules      []string  `json:"modules"`
-	IsActive     bool      `json:"isActive"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	Description    string    `json:"description"`
+	DurationDays   int       `json:"durationDays"`
+	Modules        []string  `json:"modules"`
+	IsActive       bool      `json:"isActive"`
+	IsDefaultTrial bool      `json:"isDefaultTrial"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
 }
 
 // Account is a users-table row shown in the platform owner's cross-tenant

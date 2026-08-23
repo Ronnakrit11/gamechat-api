@@ -25,11 +25,12 @@ func (h *Handler) ListModules(c *fiber.Ctx) error {
 // ---- Packages ----
 
 type packageRequest struct {
-	Name         string   `json:"name"`
-	Description  string   `json:"description"`
-	DurationDays int      `json:"durationDays"`
-	Modules      []string `json:"modules"`
-	IsActive     bool     `json:"isActive"`
+	Name           string   `json:"name"`
+	Description    string   `json:"description"`
+	DurationDays   int      `json:"durationDays"`
+	Modules        []string `json:"modules"`
+	IsActive       bool     `json:"isActive"`
+	IsDefaultTrial bool     `json:"isDefaultTrial"`
 }
 
 func (h *Handler) ListPackages(c *fiber.Ctx) error {
@@ -50,11 +51,12 @@ func (h *Handler) CreatePackage(c *fiber.Ctx) error {
 	}
 
 	p := &Package{
-		Name:         req.Name,
-		Description:  req.Description,
-		DurationDays: req.DurationDays,
-		Modules:      req.Modules,
-		IsActive:     req.IsActive,
+		Name:           req.Name,
+		Description:    req.Description,
+		DurationDays:   req.DurationDays,
+		Modules:        req.Modules,
+		IsActive:       req.IsActive,
+		IsDefaultTrial: req.IsDefaultTrial,
 	}
 
 	if err := h.service.CreatePackage(p); err != nil {
@@ -80,6 +82,7 @@ func (h *Handler) UpdatePackage(c *fiber.Ctx) error {
 	existing.DurationDays = req.DurationDays
 	existing.Modules = req.Modules
 	existing.IsActive = req.IsActive
+	existing.IsDefaultTrial = req.IsDefaultTrial
 
 	if err := h.service.UpdatePackage(existing); err != nil {
 		return fail(c, fiber.StatusBadRequest, err.Error())

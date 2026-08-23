@@ -309,6 +309,12 @@ CREATE TABLE IF NOT EXISTS platform_packages (
 `,
 		},
 		{
+			name: "alter platform_packages add is_default_trial",
+			query: `
+ALTER TABLE platform_packages ADD COLUMN IF NOT EXISTS is_default_trial BOOLEAN NOT NULL DEFAULT false;
+`,
+		},
+		{
 			name: "alter users add platform_package columns",
 			query: `
 ALTER TABLE users ADD COLUMN IF NOT EXISTS platform_package_id UUID REFERENCES platform_packages(id) ON DELETE SET NULL;
