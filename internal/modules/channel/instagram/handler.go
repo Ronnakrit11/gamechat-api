@@ -238,7 +238,10 @@ type FacebookPageData struct {
 }
 
 type FacebookPagesResponse struct {
-	Data []FacebookPageData `json:"data"`
+	Data   []FacebookPageData `json:"data"`
+	Paging *struct {
+		Next string `json:"next"`
+	} `json:"paging"`
 }
 
 func (h *Handler) OAuthCallback(c *fiber.Ctx) error {
@@ -317,27 +320,41 @@ func (h *Handler) OAuthCallback(c *fiber.Ctx) error {
 		userAccessToken = longLived
 	}
 
-	pagesURL := fmt.Sprintf("%s/me/accounts?fields=id,name,access_token,instagram_business_account&access_token=%s", GraphAPIURL, userAccessToken)
-	pagesResp, err := http.Get(pagesURL)
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Failed to fetch pages",
-		})
-	}
-	defer pagesResp.Body.Close()
+	// /me/accounts paginates (typically ~7-25 pages per batch). A user who
+	// manages many Business Portfolio pages can easily have the Instagram-linked
+	// page fall outside the first batch, so follow paging.next until exhausted
+	// instead of only looking at page 1.
+	var allPages []FacebookPageData
+	pagesURL := fmt.Sprintf("%s/me/accounts?fields=id,name,access_token,instagram_business_account&limit=100&access_token=%s", GraphAPIURL, userAccessToken)
+	for pagesURL != "" {
+		pagesResp, err := http.Get(pagesURL)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "Failed to fetch pages",
+			})
+		}
 
-	pagesBody, _ := io.ReadAll(pagesResp.Body)
-	log.Printf("Instagram OAuth pages response: %s", string(pagesBody))
+		pagesBody, _ := io.ReadAll(pagesResp.Body)
+		pagesResp.Body.Close()
+		log.Printf("Instagram OAuth pages response: %s", string(pagesBody))
 
-	var pages FacebookPagesResponse
-	if err := json.Unmarshal(pagesBody, &pages); err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Failed to parse pages response",
-		})
+		var pages FacebookPagesResponse
+		if err := json.Unmarshal(pagesBody, &pages); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "Failed to parse pages response",
+			})
+		}
+
+		allPages = append(allPages, pages.Data...)
+
+		pagesURL = ""
+		if pages.Paging != nil {
+			pagesURL = pages.Paging.Next
+		}
 	}
 
 	var connectedAccounts []*InstagramAccount
-	for _, page := range pages.Data {
+	for _, page := range allPages {
 		if page.InstagramBusinessAccount == nil {
 			continue
 		}
