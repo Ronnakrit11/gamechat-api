@@ -324,14 +324,15 @@ func (h *Handler) OAuthCallback(c *fiber.Ctx) error {
 	}
 
 	// /me/accounts paginates (this API doesn't always include a "next" URL,
-	// only cursors), and a user who manages many Business Portfolio pages can
-	// easily have the Instagram-linked page fall outside the first batch. Ask
-	// for up to 100 at once and, if that's still not everything, keep paging
-	// via the "after" cursor until a batch comes back short of the limit.
+	// only cursors) and a batch can come back shorter than the requested
+	// limit while still carrying a valid "after" cursor for more results —
+	// so the only reliable stop condition is "no after cursor" (or an empty
+	// batch, as a safety net against an infinite loop on a misbehaving cursor).
 	const pageBatchLimit = 100
+	const maxPageBatches = 20 // hard safety cap: up to 2000 pages
 	var allPages []FacebookPageData
 	afterCursor := ""
-	for {
+	for batch := 0; batch < maxPageBatches; batch++ {
 		pagesURL := fmt.Sprintf("%s/me/accounts?fields=id,name,access_token,instagram_business_account&limit=%d&access_token=%s", GraphAPIURL, pageBatchLimit, userAccessToken)
 		if afterCursor != "" {
 			pagesURL += "&after=" + url.QueryEscape(afterCursor)
@@ -357,7 +358,7 @@ func (h *Handler) OAuthCallback(c *fiber.Ctx) error {
 
 		allPages = append(allPages, pages.Data...)
 
-		if len(pages.Data) < pageBatchLimit || pages.Paging == nil || pages.Paging.Cursors == nil || pages.Paging.Cursors.After == "" {
+		if len(pages.Data) == 0 || pages.Paging == nil || pages.Paging.Cursors == nil || pages.Paging.Cursors.After == "" || pages.Paging.Cursors.After == afterCursor {
 			break
 		}
 		afterCursor = pages.Paging.Cursors.After
