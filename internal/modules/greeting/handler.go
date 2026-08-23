@@ -17,6 +17,7 @@ type CreateRequest struct {
 	LineAccountID     string   `json:"lineAccountId"`
 	FacebookPageID    string   `json:"facebookPageId"`
 	WhatsappAccountID string   `json:"whatsappAccountId"`
+	WahaAccountID     string   `json:"wahaAccountId"`
 	TelegramAccountID string   `json:"telegramAccountId"`
 	MessageText       string   `json:"messageText"`
 	ImageURL          string   `json:"imageUrl"`
@@ -29,6 +30,7 @@ type UpdateRequest struct {
 	LineAccountID     string   `json:"lineAccountId"`
 	FacebookPageID    string   `json:"facebookPageId"`
 	WhatsappAccountID string   `json:"whatsappAccountId"`
+	WahaAccountID     string   `json:"wahaAccountId"`
 	TelegramAccountID string   `json:"telegramAccountId"`
 	MessageText       string   `json:"messageText"`
 	ImageURL          string   `json:"imageUrl"`
@@ -69,8 +71,8 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 	if req.ChannelType == "facebook" && req.FacebookPageID == "" {
 		return c.Status(400).JSON(fiber.Map{"message": "facebookPageId is required for Facebook channel"})
 	}
-	if req.ChannelType == "whatsapp" && req.WhatsappAccountID == "" {
-		return c.Status(400).JSON(fiber.Map{"message": "whatsappAccountId is required for WhatsApp channel"})
+	if req.ChannelType == "whatsapp" && req.WhatsappAccountID == "" && req.WahaAccountID == "" {
+		return c.Status(400).JSON(fiber.Map{"message": "whatsappAccountId or wahaAccountId is required for WhatsApp channel"})
 	}
 	if req.ChannelType == "telegram" && req.TelegramAccountID == "" {
 		return c.Status(400).JSON(fiber.Map{"message": "telegramAccountId is required for Telegram channel"})
@@ -82,6 +84,7 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 		LineAccountID:     req.LineAccountID,
 		FacebookPageID:    req.FacebookPageID,
 		WhatsappAccountID: req.WhatsappAccountID,
+		WahaAccountID:     req.WahaAccountID,
 		TelegramAccountID: req.TelegramAccountID,
 		MessageText:       req.MessageText,
 		ImageURL:          req.ImageURL,
@@ -124,6 +127,9 @@ func (h *Handler) Update(c *fiber.Ctx) error {
 	if req.WhatsappAccountID != "" {
 		existing.WhatsappAccountID = req.WhatsappAccountID
 	}
+	if req.WahaAccountID != "" {
+		existing.WahaAccountID = req.WahaAccountID
+	}
 	if req.TelegramAccountID != "" {
 		existing.TelegramAccountID = req.TelegramAccountID
 	}
@@ -164,6 +170,7 @@ type CloneRequest struct {
 	LineAccountID     string `json:"lineAccountId"`
 	FacebookPageID    string `json:"facebookPageId"`
 	WhatsappAccountID string `json:"whatsappAccountId"`
+	WahaAccountID     string `json:"wahaAccountId"`
 	TelegramAccountID string `json:"telegramAccountId"`
 }
 
@@ -181,6 +188,7 @@ func (h *Handler) Clone(c *fiber.Ctx) error {
 		LineAccountID:     req.LineAccountID,
 		FacebookPageID:    req.FacebookPageID,
 		WhatsappAccountID: req.WhatsappAccountID,
+		WahaAccountID:     req.WahaAccountID,
 		TelegramAccountID: req.TelegramAccountID,
 	})
 	if err != nil {

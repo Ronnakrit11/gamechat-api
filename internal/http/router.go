@@ -491,6 +491,7 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	facebookWebhook.SetBotAutoReply(botAutoReplyFn)
 	whatsappWebhook.SetBotAutoReply(botAutoReplyFn)
 	telegramWebhook.SetBotAutoReply(botAutoReplyFn)
+	wahaWebhook.SetBotAutoReply(botAutoReplyFn)
 
 	// Tag routes
 	tagRepo := tag.NewRepository(db)
@@ -632,6 +633,7 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	followUpRepo := followup.NewRepository(db)
 	followUpService := followup.NewService(followUpRepo, lineService, messageRepo, hub)
 	followUpService.SetWhatsappRepository(whatsappRepo)
+	followUpService.SetWahaChannel(wahaRepo, wahaService)
 	followUpService.SetTelegramChannel(telegramRepo, telegramService.GetManager())
 	followUpHandler := followup.NewHandler(followUpService)
 
@@ -654,21 +656,24 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	greetingService.SetBookingService(bookingService)
 	greetingService.SetFacebookRepository(facebookRepo)
 	greetingService.SetWhatsappRepository(whatsappRepo)
+	greetingService.SetWahaChannel(wahaRepo, wahaService)
 	greetingService.SetTelegramChannel(telegramRepo, telegramService.GetManager())
 	greetingHandler := greeting.NewHandler(greetingService)
 
 	// Wire per-channel webhook greeting hooks
 	facebookWebhook.SetGreetingHooks(greetingService.HandleFlowReplyForFacebook, greetingService.SendGreetingForFacebook)
 	whatsappWebhook.SetGreetingHooks(greetingService.HandleFlowReplyForWhatsapp, greetingService.SendGreetingForWhatsapp)
+	wahaWebhook.SetGreetingHooks(greetingService.HandleFlowReplyForWaha, greetingService.SendGreetingForWaha)
 	telegramWebhook.SetGreetingHooks(greetingService.HandleFlowReplyForTelegram, greetingService.SendGreetingForTelegram)
 
-	// Wire follow-up auto-enrollment for WhatsApp / Telegram (LINE is enrolled via the queue handler)
+	// Wire follow-up auto-enrollment for WhatsApp / WAHA / Telegram (LINE is enrolled via the queue handler)
 	followUpAutoEnroll := func(conversationID, channelType, accountID string) {
 		if err := followUpService.AutoEnroll(conversationID, channelType, accountID); err != nil {
 			log.Printf("[FollowUp] Auto-enroll skipped for conversation %s: %v", conversationID, err)
 		}
 	}
 	whatsappWebhook.SetFollowUpAutoEnroll(followUpAutoEnroll)
+	wahaWebhook.SetFollowUpAutoEnroll(followUpAutoEnroll)
 	telegramWebhook.SetFollowUpAutoEnroll(followUpAutoEnroll)
 
 	greetingGroup := api.Group("/greeting-messages", middleware.Protected(cfg.JWTSecret))

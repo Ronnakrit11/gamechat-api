@@ -66,6 +66,9 @@ func NewBotAutoReplyFunc(deps *BotAutoReplyDeps) func(conversationID, tenantID, 
 		case "whatsapp":
 			channelType = "whatsapp"
 			channelID = conv.WhatsAppAccountID
+			if channelID == "" {
+				channelID = conv.WAHAAccountID
+			}
 		case "telegram":
 			channelType = "telegram"
 			channelID = conv.TelegramAccountID

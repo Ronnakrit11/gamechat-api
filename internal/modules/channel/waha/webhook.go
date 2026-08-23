@@ -16,11 +16,29 @@ import (
 	"github.com/ronnakrit/chat-api/internal/storage"
 )
 
+// BotAutoReplyFunc is invoked after saving an incoming customer message, to run
+// keyword/AI auto-reply if enabled for the conversation.
+type BotAutoReplyFunc func(conversationID, tenantID, customerMessage string)
+
+// GreetingFlowFunc checks if the incoming message matches a greeting flow trigger.
+// accountID is the internal waha_accounts.id. Returns true if the flow handled the message.
+type GreetingFlowFunc func(accountID, customerID, conversationID, messageText string) bool
+
+// GreetingSendFunc sends the greeting message for new conversations (cooldown checked internally).
+type GreetingSendFunc func(accountID, customerID, conversationID string) error
+
+// FollowUpAutoEnrollFunc enrolls a conversation into the default follow-up flow for the channel account.
+type FollowUpAutoEnrollFunc func(conversationID, channelType, accountID string)
+
 type WebhookHandler struct {
-	repo   *Repository
-	hub    *realtime.Hub
-	client *Client
-	r2     *storage.R2Storage
+	repo               *Repository
+	hub                *realtime.Hub
+	client             *Client
+	r2                 *storage.R2Storage
+	botAutoReply       BotAutoReplyFunc
+	greetingFlow       GreetingFlowFunc
+	greetingSend       GreetingSendFunc
+	followUpAutoEnroll FollowUpAutoEnrollFunc
 }
 
 func NewWebhookHandler(repo *Repository, hub *realtime.Hub, client *Client, r2 *storage.R2Storage) *WebhookHandler {
@@ -30,6 +48,19 @@ func NewWebhookHandler(repo *Repository, hub *realtime.Hub, client *Client, r2 *
 		client: client,
 		r2:     r2,
 	}
+}
+
+func (h *WebhookHandler) SetBotAutoReply(fn BotAutoReplyFunc) {
+	h.botAutoReply = fn
+}
+
+func (h *WebhookHandler) SetGreetingHooks(flowFn GreetingFlowFunc, sendFn GreetingSendFunc) {
+	h.greetingFlow = flowFn
+	h.greetingSend = sendFn
+}
+
+func (h *WebhookHandler) SetFollowUpAutoEnroll(fn FollowUpAutoEnrollFunc) {
+	h.followUpAutoEnroll = fn
 }
 
 // WAHA webhook event types
@@ -263,6 +294,32 @@ func (h *WebhookHandler) handleMessage(account *WAHAAccount, payload json.RawMes
 	})
 
 	log.Printf("WAHA webhook: received message from %s: %s", customerName, messageText)
+
+	// Greeting flow reply first — if matched, skip greeting + bot auto-reply
+	flowHandled := false
+	if h.greetingFlow != nil && messageText != "" && messageText != "[Media]" {
+		flowHandled = h.greetingFlow(account.ID, customerID, conv.ID, messageText)
+	}
+
+	// Greeting message for new conversations / past cooldown (checked internally)
+	if !flowHandled && h.greetingSend != nil {
+		go func() {
+			if err := h.greetingSend(account.ID, customerID, conv.ID); err != nil {
+				log.Printf("[Greeting] Failed to send WAHA greeting for conversation %s: %v", conv.ID, err)
+			}
+		}()
+	}
+
+	// Bot auto-reply (keyword / AI)
+	if !flowHandled && h.botAutoReply != nil && messageText != "" && messageText != "[Media]" {
+		go h.botAutoReply(conv.ID, account.TenantID, messageText)
+	}
+
+	// Auto-enroll into follow-up flow (if any active flow exists for this account) —
+	// channelType is "whatsapp" since WAHA shares the WhatsApp product channel.
+	if h.followUpAutoEnroll != nil {
+		go h.followUpAutoEnroll(conv.ID, "whatsapp", account.ID)
+	}
 }
 
 // downloadAndUploadMedia fetches a media file from WAHA's internal file

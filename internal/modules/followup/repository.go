@@ -15,6 +15,8 @@ type FollowUpFlow struct {
 	LineAccountName     string    `json:"lineAccountName,omitempty"`
 	WhatsappAccountID   string    `json:"whatsappAccountId,omitempty"`
 	WhatsappAccountName string    `json:"whatsappAccountName,omitempty"`
+	WahaAccountID       string    `json:"wahaAccountId,omitempty"`
+	WahaAccountName     string    `json:"wahaAccountName,omitempty"`
 	TelegramAccountID   string    `json:"telegramAccountId,omitempty"`
 	TelegramAccountName string    `json:"telegramAccountName,omitempty"`
 	Name                string    `json:"name"`
@@ -48,6 +50,7 @@ type PendingPush struct {
 	ChannelType       string
 	LineAccountID     string
 	WhatsappAccountID string
+	WahaAccountID     string
 	TelegramAccountID string
 	CustomerID        string
 	ChatID            sql.NullInt64
@@ -80,10 +83,10 @@ func (r *Repository) CreateFlow(flow *FollowUpFlow) error {
 		flow.ChannelType = "line"
 	}
 	query := `
-		INSERT INTO follow_up_flows (id, tenant_id, channel_type, line_account_id, whatsapp_account_id, telegram_account_id, name, message_text, image_url, max_pushes, interval_minutes, allowed_start_hour, allowed_end_hour, is_active)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		INSERT INTO follow_up_flows (id, tenant_id, channel_type, line_account_id, whatsapp_account_id, waha_account_id, telegram_account_id, name, message_text, image_url, max_pushes, interval_minutes, allowed_start_hour, allowed_end_hour, is_active)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 	`
-	_, err := r.db.DB.Exec(query, flow.ID, flow.TenantID, flow.ChannelType, nullIfEmpty(flow.LineAccountID), nullIfEmpty(flow.WhatsappAccountID), nullIfEmpty(flow.TelegramAccountID), flow.Name, flow.MessageText, flow.ImageURL, flow.MaxPushes, flow.IntervalMinutes, flow.AllowedStartHour, flow.AllowedEndHour, flow.IsActive)
+	_, err := r.db.DB.Exec(query, flow.ID, flow.TenantID, flow.ChannelType, nullIfEmpty(flow.LineAccountID), nullIfEmpty(flow.WhatsappAccountID), nullIfEmpty(flow.WahaAccountID), nullIfEmpty(flow.TelegramAccountID), flow.Name, flow.MessageText, flow.ImageURL, flow.MaxPushes, flow.IntervalMinutes, flow.AllowedStartHour, flow.AllowedEndHour, flow.IsActive)
 	return err
 }
 
@@ -91,12 +94,14 @@ const flowSelectColumns = `
 	SELECT f.id, f.tenant_id, COALESCE(f.channel_type, 'line'),
 	       COALESCE(f.line_account_id::text, ''), COALESCE(la.name, ''),
 	       COALESCE(f.whatsapp_account_id::text, ''), COALESCE(wa.name, ''),
+	       COALESCE(f.waha_account_id::text, ''), COALESCE(wh.name, ''),
 	       COALESCE(f.telegram_account_id::text, ''), COALESCE(tg.name, ''),
 	       f.name, f.message_text, COALESCE(f.image_url, ''),
 	       f.max_pushes, f.interval_minutes, f.allowed_start_hour, f.allowed_end_hour, f.is_active, f.created_at, f.updated_at
 	FROM follow_up_flows f
 	LEFT JOIN line_accounts la ON f.line_account_id = la.id
 	LEFT JOIN whatsapp_accounts wa ON f.whatsapp_account_id = wa.id
+	LEFT JOIN waha_accounts wh ON f.waha_account_id = wh.id
 	LEFT JOIN telegram_accounts tg ON f.telegram_account_id = tg.id
 `
 
@@ -105,6 +110,7 @@ func scanFlow(scan func(dest ...interface{}) error) (*FollowUpFlow, error) {
 	err := scan(&f.ID, &f.TenantID, &f.ChannelType,
 		&f.LineAccountID, &f.LineAccountName,
 		&f.WhatsappAccountID, &f.WhatsappAccountName,
+		&f.WahaAccountID, &f.WahaAccountName,
 		&f.TelegramAccountID, &f.TelegramAccountName,
 		&f.Name, &f.MessageText, &f.ImageURL,
 		&f.MaxPushes, &f.IntervalMinutes, &f.AllowedStartHour, &f.AllowedEndHour, &f.IsActive, &f.CreatedAt, &f.UpdatedAt)
@@ -148,12 +154,12 @@ func (r *Repository) UpdateFlow(flow *FollowUpFlow) error {
 		flow.ChannelType = "line"
 	}
 	query := `
-		UPDATE follow_up_flows SET channel_type = $1, line_account_id = $2, whatsapp_account_id = $3, telegram_account_id = $4,
-		       name = $5, message_text = $6, image_url = $7,
-		       max_pushes = $8, interval_minutes = $9, allowed_start_hour = $10, allowed_end_hour = $11, is_active = $12, updated_at = NOW()
-		WHERE id = $13 AND tenant_id = $14
+		UPDATE follow_up_flows SET channel_type = $1, line_account_id = $2, whatsapp_account_id = $3, waha_account_id = $4, telegram_account_id = $5,
+		       name = $6, message_text = $7, image_url = $8,
+		       max_pushes = $9, interval_minutes = $10, allowed_start_hour = $11, allowed_end_hour = $12, is_active = $13, updated_at = NOW()
+		WHERE id = $14 AND tenant_id = $15
 	`
-	_, err := r.db.DB.Exec(query, flow.ChannelType, nullIfEmpty(flow.LineAccountID), nullIfEmpty(flow.WhatsappAccountID), nullIfEmpty(flow.TelegramAccountID),
+	_, err := r.db.DB.Exec(query, flow.ChannelType, nullIfEmpty(flow.LineAccountID), nullIfEmpty(flow.WhatsappAccountID), nullIfEmpty(flow.WahaAccountID), nullIfEmpty(flow.TelegramAccountID),
 		flow.Name, flow.MessageText, flow.ImageURL,
 		flow.MaxPushes, flow.IntervalMinutes, flow.AllowedStartHour, flow.AllowedEndHour, flow.IsActive, flow.ID, flow.TenantID)
 	return err
@@ -224,7 +230,7 @@ func (r *Repository) DeactivateFollowUp(followUpID string) error {
 func (r *Repository) GetPendingPushes(currentHour int) ([]*PendingPush, error) {
 	query := `
 		SELECT cfu.id, cfu.conversation_id, cfu.flow_id, COALESCE(f.channel_type, 'line'),
-		       COALESCE(f.line_account_id::text, ''), COALESCE(f.whatsapp_account_id::text, ''), COALESCE(f.telegram_account_id::text, ''),
+		       COALESCE(f.line_account_id::text, ''), COALESCE(f.whatsapp_account_id::text, ''), COALESCE(f.waha_account_id::text, ''), COALESCE(f.telegram_account_id::text, ''),
 		       c.customer_id, c.chat_id,
 		       f.message_text, COALESCE(f.image_url, ''), cfu.push_count, f.max_pushes
 		FROM conversation_follow_ups cfu
@@ -252,7 +258,7 @@ func (r *Repository) GetPendingPushes(currentHour int) ([]*PendingPush, error) {
 	for rows.Next() {
 		p := &PendingPush{}
 		if err := rows.Scan(&p.FollowUpID, &p.ConversationID, &p.FlowID, &p.ChannelType,
-			&p.LineAccountID, &p.WhatsappAccountID, &p.TelegramAccountID,
+			&p.LineAccountID, &p.WhatsappAccountID, &p.WahaAccountID, &p.TelegramAccountID,
 			&p.CustomerID, &p.ChatID,
 			&p.MessageText, &p.ImageURL, &p.PushCount, &p.MaxPushes); err != nil {
 			return nil, err
@@ -262,20 +268,22 @@ func (r *Repository) GetPendingPushes(currentHour int) ([]*PendingPush, error) {
 	return pushes, nil
 }
 
-// GetDefaultFlowForChannel returns the first active flow for the given channel account
+// GetDefaultFlowForChannel returns the first active flow for the given channel account.
+// For "whatsapp", accountID may be either an official whatsapp_accounts.id or a
+// waha_accounts.id — both share the "whatsapp" channel type.
 func (r *Repository) GetDefaultFlowForChannel(channelType, accountID string) (*FollowUpFlow, error) {
-	var column string
+	var condition string
 	switch channelType {
 	case "whatsapp":
-		column = "f.whatsapp_account_id"
+		condition = "(f.whatsapp_account_id = $2 OR f.waha_account_id = $2)"
 	case "telegram":
-		column = "f.telegram_account_id"
+		condition = "f.telegram_account_id = $2"
 	default:
 		channelType = "line"
-		column = "f.line_account_id"
+		condition = "f.line_account_id = $2"
 	}
 	query := flowSelectColumns + `
-		WHERE f.channel_type = $1 AND ` + column + ` = $2 AND f.is_active = true
+		WHERE f.channel_type = $1 AND ` + condition + ` AND f.is_active = true
 		ORDER BY f.created_at ASC LIMIT 1
 	`
 	return scanFlow(r.db.DB.QueryRow(query, channelType, accountID).Scan)
@@ -286,22 +294,27 @@ func (r *Repository) GetDefaultFlowForChannel(channelType, accountID string) (*F
 // derived from which account id is set (mirrors inbox.Repository's platform fallback).
 func (r *Repository) GetConversationChannel(conversationID string) (channelType, accountID string, err error) {
 	var platform string
-	var lineID, whatsappID, telegramID sql.NullString
+	var lineID, whatsappID, wahaID, telegramID sql.NullString
 	query := `
 		SELECT COALESCE(platform, CASE
 		           WHEN line_account_id IS NOT NULL THEN 'line'
 		           WHEN telegram_account_id IS NOT NULL THEN 'telegram'
 		           WHEN whatsapp_account_id IS NOT NULL THEN 'whatsapp'
+		           WHEN waha_account_id IS NOT NULL THEN 'whatsapp'
 		           ELSE 'line' END),
-		       line_account_id::text, whatsapp_account_id::text, telegram_account_id::text
+		       line_account_id::text, whatsapp_account_id::text, waha_account_id::text, telegram_account_id::text
 		FROM conversations WHERE id = $1
 	`
-	if err = r.db.DB.QueryRow(query, conversationID).Scan(&platform, &lineID, &whatsappID, &telegramID); err != nil {
+	if err = r.db.DB.QueryRow(query, conversationID).Scan(&platform, &lineID, &whatsappID, &wahaID, &telegramID); err != nil {
 		return "", "", err
 	}
 	switch platform {
 	case "whatsapp":
-		return "whatsapp", whatsappID.String, nil
+		id := whatsappID.String
+		if id == "" {
+			id = wahaID.String
+		}
+		return "whatsapp", id, nil
 	case "telegram":
 		return "telegram", telegramID.String, nil
 	default:

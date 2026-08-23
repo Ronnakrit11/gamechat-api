@@ -444,6 +444,9 @@ ALTER TABLE follow_up_flows ADD COLUMN IF NOT EXISTS telegram_account_id UUID RE
 CREATE INDEX IF NOT EXISTS idx_follow_up_flows_whatsapp_account ON follow_up_flows(whatsapp_account_id);
 CREATE INDEX IF NOT EXISTS idx_follow_up_flows_telegram_account ON follow_up_flows(telegram_account_id);
 
+ALTER TABLE follow_up_flows ADD COLUMN IF NOT EXISTS waha_account_id UUID REFERENCES waha_accounts(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS idx_follow_up_flows_waha_account ON follow_up_flows(waha_account_id);
+
 CREATE TABLE IF NOT EXISTS conversation_follow_ups (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -486,6 +489,10 @@ ALTER TABLE greeting_messages ADD COLUMN IF NOT EXISTS whatsapp_account_id UUID 
 ALTER TABLE greeting_messages ADD COLUMN IF NOT EXISTS telegram_account_id UUID REFERENCES telegram_accounts(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS idx_greeting_messages_whatsapp_account ON greeting_messages(whatsapp_account_id);
 CREATE INDEX IF NOT EXISTS idx_greeting_messages_telegram_account ON greeting_messages(telegram_account_id);
+
+-- WAHA (QR-scan WhatsApp) is a distinct account table but the same "whatsapp" channel/platform
+ALTER TABLE greeting_messages ADD COLUMN IF NOT EXISTS waha_account_id UUID REFERENCES waha_accounts(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_greeting_messages_waha_account ON greeting_messages(waha_account_id);
 
 -- Greeting flow nodes
 CREATE TABLE IF NOT EXISTS greeting_flow_nodes (

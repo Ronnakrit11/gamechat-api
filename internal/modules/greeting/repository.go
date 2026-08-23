@@ -47,6 +47,8 @@ type GreetingMessage struct {
 	FacebookPageName    string       `json:"facebookPageName,omitempty"`
 	WhatsappAccountID   string       `json:"whatsappAccountId,omitempty"`
 	WhatsappAccountName string       `json:"whatsappAccountName,omitempty"`
+	WahaAccountID       string       `json:"wahaAccountId,omitempty"`
+	WahaAccountName     string       `json:"wahaAccountName,omitempty"`
 	TelegramAccountID   string       `json:"telegramAccountId,omitempty"`
 	TelegramAccountName string       `json:"telegramAccountName,omitempty"`
 	MessageText         string       `json:"messageText"`
@@ -79,10 +81,10 @@ func (r *Repository) Create(g *GreetingMessage) error {
 		g.ChannelType = "line"
 	}
 	query := `
-		INSERT INTO greeting_messages (id, tenant_id, channel_type, line_account_id, facebook_page_id, whatsapp_account_id, telegram_account_id, message_text, image_url, quick_replies, is_active, cooldown_minutes)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		INSERT INTO greeting_messages (id, tenant_id, channel_type, line_account_id, facebook_page_id, whatsapp_account_id, waha_account_id, telegram_account_id, message_text, image_url, quick_replies, is_active, cooldown_minutes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 	`
-	_, err := r.db.DB.Exec(query, g.ID, g.TenantID, g.ChannelType, nullIfEmpty(g.LineAccountID), nullIfEmpty(g.FacebookPageID), nullIfEmpty(g.WhatsappAccountID), nullIfEmpty(g.TelegramAccountID), g.MessageText, g.ImageURL, g.QuickReplies, g.IsActive, g.CooldownMinutes)
+	_, err := r.db.DB.Exec(query, g.ID, g.TenantID, g.ChannelType, nullIfEmpty(g.LineAccountID), nullIfEmpty(g.FacebookPageID), nullIfEmpty(g.WhatsappAccountID), nullIfEmpty(g.WahaAccountID), nullIfEmpty(g.TelegramAccountID), g.MessageText, g.ImageURL, g.QuickReplies, g.IsActive, g.CooldownMinutes)
 	return err
 }
 
@@ -90,6 +92,7 @@ const selectColumns = `
 	SELECT g.id, g.tenant_id, COALESCE(g.channel_type, 'line'), COALESCE(g.line_account_id::text, ''), COALESCE(la.name, ''),
 	       COALESCE(g.facebook_page_id::text, ''), COALESCE(fp.page_name, fp.name, ''),
 	       COALESCE(g.whatsapp_account_id::text, ''), COALESCE(wa.name, ''),
+	       COALESCE(g.waha_account_id::text, ''), COALESCE(wh.name, ''),
 	       COALESCE(g.telegram_account_id::text, ''), COALESCE(tg.name, ''),
 	       g.message_text, COALESCE(g.image_url, ''),
 	       COALESCE(g.quick_replies, '[]'), g.is_active, g.cooldown_minutes, g.created_at, g.updated_at
@@ -97,6 +100,7 @@ const selectColumns = `
 	LEFT JOIN line_accounts la ON g.line_account_id = la.id
 	LEFT JOIN facebook_pages fp ON g.facebook_page_id = fp.id
 	LEFT JOIN whatsapp_accounts wa ON g.whatsapp_account_id = wa.id
+	LEFT JOIN waha_accounts wh ON g.waha_account_id = wh.id
 	LEFT JOIN telegram_accounts tg ON g.telegram_account_id = tg.id
 `
 
@@ -105,6 +109,7 @@ func scanGreeting(scan func(dest ...interface{}) error) (*GreetingMessage, error
 	err := scan(&g.ID, &g.TenantID, &g.ChannelType, &g.LineAccountID, &g.LineAccountName,
 		&g.FacebookPageID, &g.FacebookPageName,
 		&g.WhatsappAccountID, &g.WhatsappAccountName,
+		&g.WahaAccountID, &g.WahaAccountName,
 		&g.TelegramAccountID, &g.TelegramAccountName,
 		&g.MessageText, &g.ImageURL,
 		&g.QuickReplies, &g.IsActive, &g.CooldownMinutes, &g.CreatedAt, &g.UpdatedAt)
@@ -148,10 +153,10 @@ func (r *Repository) Update(g *GreetingMessage) error {
 		g.ChannelType = "line"
 	}
 	query := `
-		UPDATE greeting_messages SET channel_type = $1, line_account_id = $2, facebook_page_id = $3, whatsapp_account_id = $4, telegram_account_id = $5, message_text = $6, image_url = $7, quick_replies = $8, is_active = $9, cooldown_minutes = $10, updated_at = NOW()
-		WHERE id = $11 AND tenant_id = $12
+		UPDATE greeting_messages SET channel_type = $1, line_account_id = $2, facebook_page_id = $3, whatsapp_account_id = $4, waha_account_id = $5, telegram_account_id = $6, message_text = $7, image_url = $8, quick_replies = $9, is_active = $10, cooldown_minutes = $11, updated_at = NOW()
+		WHERE id = $12 AND tenant_id = $13
 	`
-	_, err := r.db.DB.Exec(query, g.ChannelType, nullIfEmpty(g.LineAccountID), nullIfEmpty(g.FacebookPageID), nullIfEmpty(g.WhatsappAccountID), nullIfEmpty(g.TelegramAccountID), g.MessageText, g.ImageURL, g.QuickReplies, g.IsActive, g.CooldownMinutes, g.ID, g.TenantID)
+	_, err := r.db.DB.Exec(query, g.ChannelType, nullIfEmpty(g.LineAccountID), nullIfEmpty(g.FacebookPageID), nullIfEmpty(g.WhatsappAccountID), nullIfEmpty(g.WahaAccountID), nullIfEmpty(g.TelegramAccountID), g.MessageText, g.ImageURL, g.QuickReplies, g.IsActive, g.CooldownMinutes, g.ID, g.TenantID)
 	return err
 }
 
@@ -178,13 +183,15 @@ func (r *Repository) GetActiveForFacebookPage(facebookPageID string) (*GreetingM
 	return scanGreeting(r.db.DB.QueryRow(query, facebookPageID).Scan)
 }
 
-// GetActiveForWhatsappAccount returns the active greeting message for a WhatsApp account
-func (r *Repository) GetActiveForWhatsappAccount(whatsappAccountID string) (*GreetingMessage, error) {
+// GetActiveForWhatsappAccount returns the active greeting message for a WhatsApp account.
+// accountID may be either an official whatsapp_accounts.id or a waha_accounts.id — both
+// share the "whatsapp" channel type.
+func (r *Repository) GetActiveForWhatsappAccount(accountID string) (*GreetingMessage, error) {
 	query := selectColumns + `
-		WHERE g.whatsapp_account_id = $1 AND g.is_active = true
+		WHERE (g.whatsapp_account_id = $1 OR g.waha_account_id = $1) AND g.is_active = true
 		ORDER BY g.created_at ASC LIMIT 1
 	`
-	return scanGreeting(r.db.DB.QueryRow(query, whatsappAccountID).Scan)
+	return scanGreeting(r.db.DB.QueryRow(query, accountID).Scan)
 }
 
 // GetActiveForTelegramAccount returns the active greeting message for a Telegram account

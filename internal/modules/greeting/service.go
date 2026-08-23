@@ -19,6 +19,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/channel/facebook"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/line"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/telegram"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/waha"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/whatsapp"
 	"github.com/ronnakrit/chat-api/internal/modules/message"
 	"github.com/ronnakrit/chat-api/internal/modules/spabooking"
@@ -33,6 +34,8 @@ type Service struct {
 	lineService        *line.Service
 	facebookRepo       *facebook.Repository
 	whatsappRepo       *whatsapp.Repository
+	wahaRepo           *waha.Repository
+	wahaService        *waha.Service
 	telegramRepo       *telegram.Repository
 	telegramManager    *telegram.TelegramManager
 	messageRepo        *message.Repository
@@ -143,6 +146,27 @@ func (s *whatsappSender) SendFlexMessage(recipientID, altText string, contents m
 func (s *whatsappSender) GetUserName(userID string) string { return "คุณพี่" }
 func (s *whatsappSender) TenantID() string                 { return s.account.TenantID }
 
+// wahaSender implements MessageSender for WAHA (QR-scan) WhatsApp accounts. It reports
+// the same ChannelType as whatsappSender since both share the "whatsapp" product channel.
+type wahaSender struct {
+	service *waha.Service
+	account *waha.WAHAAccount
+}
+
+func (s *wahaSender) ChannelType() string { return "whatsapp" }
+func (s *wahaSender) ChannelName() string { return s.account.Name }
+func (s *wahaSender) SendText(recipientID, text string, quickReplies []string) error {
+	return s.service.SendMessage(s.account.ID, recipientID, text)
+}
+func (s *wahaSender) SendImage(recipientID, imageURL string) error {
+	return s.service.SendImage(s.account.ID, recipientID, imageURL, "")
+}
+func (s *wahaSender) SendFlexMessage(recipientID, altText string, contents map[string]interface{}) error {
+	return s.service.SendMessage(s.account.ID, recipientID, altText)
+}
+func (s *wahaSender) GetUserName(userID string) string { return "คุณพี่" }
+func (s *wahaSender) TenantID() string                 { return s.account.TenantID }
+
 // telegramSender implements MessageSender for Telegram (MTProto) accounts.
 type telegramSender struct {
 	manager *telegram.TelegramManager
@@ -206,6 +230,11 @@ func (s *Service) SetWhatsappRepository(repo *whatsapp.Repository) {
 	s.whatsappRepo = repo
 }
 
+func (s *Service) SetWahaChannel(repo *waha.Repository, service *waha.Service) {
+	s.wahaRepo = repo
+	s.wahaService = service
+}
+
 func (s *Service) SetTelegramChannel(repo *telegram.Repository, manager *telegram.TelegramManager) {
 	s.telegramRepo = repo
 	s.telegramManager = manager
@@ -249,6 +278,7 @@ type CloneTarget struct {
 	LineAccountID     string
 	FacebookPageID    string
 	WhatsappAccountID string
+	WahaAccountID     string
 	TelegramAccountID string
 }
 
@@ -271,6 +301,7 @@ func (s *Service) Clone(tenantID, sourceID string, target CloneTarget) (*Greetin
 		LineAccountID:     target.LineAccountID,
 		FacebookPageID:    target.FacebookPageID,
 		WhatsappAccountID: target.WhatsappAccountID,
+		WahaAccountID:     target.WahaAccountID,
 		TelegramAccountID: target.TelegramAccountID,
 		MessageText:       src.MessageText,
 		ImageURL:          src.ImageURL,
@@ -282,22 +313,23 @@ func (s *Service) Clone(tenantID, sourceID string, target CloneTarget) (*Greetin
 		if newG.LineAccountID == "" {
 			newG.LineAccountID = src.LineAccountID
 		}
-		newG.FacebookPageID, newG.WhatsappAccountID, newG.TelegramAccountID = "", "", ""
+		newG.FacebookPageID, newG.WhatsappAccountID, newG.WahaAccountID, newG.TelegramAccountID = "", "", "", ""
 	case "facebook":
 		if newG.FacebookPageID == "" {
 			newG.FacebookPageID = src.FacebookPageID
 		}
-		newG.LineAccountID, newG.WhatsappAccountID, newG.TelegramAccountID = "", "", ""
+		newG.LineAccountID, newG.WhatsappAccountID, newG.WahaAccountID, newG.TelegramAccountID = "", "", "", ""
 	case "whatsapp":
-		if newG.WhatsappAccountID == "" {
+		if newG.WhatsappAccountID == "" && newG.WahaAccountID == "" {
 			newG.WhatsappAccountID = src.WhatsappAccountID
+			newG.WahaAccountID = src.WahaAccountID
 		}
 		newG.LineAccountID, newG.FacebookPageID, newG.TelegramAccountID = "", "", ""
 	case "telegram":
 		if newG.TelegramAccountID == "" {
 			newG.TelegramAccountID = src.TelegramAccountID
 		}
-		newG.LineAccountID, newG.FacebookPageID, newG.WhatsappAccountID = "", "", ""
+		newG.LineAccountID, newG.FacebookPageID, newG.WhatsappAccountID, newG.WahaAccountID = "", "", "", ""
 	}
 	newG.ID = uuid.New().String()
 	if err := s.repo.Create(newG); err != nil {
@@ -380,6 +412,20 @@ func (s *Service) SendGreetingForWhatsapp(accountID, customerID, conversationID 
 		return err
 	}
 	sender := &whatsappSender{client: whatsapp.NewClient(account.AccessToken, account.PhoneNumberID), account: account}
+	return s.sendGreetingInternal(sender, accountID, customerID, conversationID)
+}
+
+// SendGreetingForWaha sends the greeting message to a new customer via a WAHA (QR-scan) WhatsApp account.
+func (s *Service) SendGreetingForWaha(accountID, customerID, conversationID string) error {
+	if s.wahaRepo == nil || s.wahaService == nil {
+		return nil
+	}
+	account, err := s.wahaRepo.GetByID(accountID)
+	if err != nil {
+		log.Printf("[Greeting] Failed to get WAHA account %s: %v", accountID, err)
+		return err
+	}
+	sender := &wahaSender{service: s.wahaService, account: account}
 	return s.sendGreetingInternal(sender, accountID, customerID, conversationID)
 }
 
@@ -601,6 +647,20 @@ func (s *Service) HandleFlowReplyForWhatsapp(accountID, customerID, conversation
 		return false
 	}
 	sender := &whatsappSender{client: whatsapp.NewClient(account.AccessToken, account.PhoneNumberID), account: account}
+	return s.handleFlowReplyInternal(sender, customerID, conversationID, messageText)
+}
+
+// HandleFlowReplyForWaha checks if an incoming WAHA (QR-scan) WhatsApp message matches a flow node trigger.
+func (s *Service) HandleFlowReplyForWaha(accountID, customerID, conversationID, messageText string) bool {
+	if s.wahaRepo == nil || s.wahaService == nil {
+		return false
+	}
+	account, err := s.wahaRepo.GetByID(accountID)
+	if err != nil {
+		log.Printf("[GreetingFlow] Failed to get WAHA account %s: %v", accountID, err)
+		return false
+	}
+	sender := &wahaSender{service: s.wahaService, account: account}
 	return s.handleFlowReplyInternal(sender, customerID, conversationID, messageText)
 }
 
@@ -884,6 +944,8 @@ func channelAccountID(sender MessageSender) string {
 	case *facebookSender:
 		return s.page.ID
 	case *whatsappSender:
+		return s.account.ID
+	case *wahaSender:
 		return s.account.ID
 	case *telegramSender:
 		return s.account.ID

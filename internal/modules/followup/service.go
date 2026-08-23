@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/line"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/telegram"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/waha"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/whatsapp"
 	"github.com/ronnakrit/chat-api/internal/modules/message"
 	"github.com/ronnakrit/chat-api/internal/realtime"
@@ -17,6 +18,8 @@ type Service struct {
 	repo            *Repository
 	lineService     *line.Service
 	whatsappRepo    *whatsapp.Repository
+	wahaRepo        *waha.Repository
+	wahaService     *waha.Service
 	telegramRepo    *telegram.Repository
 	telegramManager *telegram.TelegramManager
 	messageRepo     *message.Repository
@@ -34,6 +37,11 @@ func NewService(repo *Repository, lineService *line.Service, messageRepo *messag
 
 func (s *Service) SetWhatsappRepository(repo *whatsapp.Repository) {
 	s.whatsappRepo = repo
+}
+
+func (s *Service) SetWahaChannel(repo *waha.Repository, service *waha.Service) {
+	s.wahaRepo = repo
+	s.wahaService = service
 }
 
 func (s *Service) SetTelegramChannel(repo *telegram.Repository, manager *telegram.TelegramManager) {
@@ -245,8 +253,12 @@ func (s *Service) pushLine(p *PendingPush) error {
 	return nil
 }
 
-// pushWhatsapp sends a follow-up push via the WhatsApp Business API.
+// pushWhatsapp sends a follow-up push via WhatsApp — either the official Business API
+// or a WAHA (QR-scan) account, depending on which account id the flow was created against.
 func (s *Service) pushWhatsapp(p *PendingPush) error {
+	if p.WahaAccountID != "" {
+		return s.pushWaha(p)
+	}
 	if s.whatsappRepo == nil {
 		return fmt.Errorf("whatsapp not configured")
 	}
@@ -264,6 +276,24 @@ func (s *Service) pushWhatsapp(p *PendingPush) error {
 	if p.ImageURL != "" {
 		if _, err := client.SendImageMessage(p.CustomerID, p.ImageURL, ""); err != nil {
 			log.Printf("[FollowUp] Failed to push WhatsApp image to %s: %v", p.CustomerID, err)
+		}
+	}
+	return nil
+}
+
+// pushWaha sends a follow-up push via a WAHA (QR-scan) WhatsApp account.
+func (s *Service) pushWaha(p *PendingPush) error {
+	if s.wahaService == nil {
+		return fmt.Errorf("waha not configured")
+	}
+	if p.MessageText != "" {
+		if err := s.wahaService.SendMessage(p.WahaAccountID, p.CustomerID, p.MessageText); err != nil {
+			return err
+		}
+	}
+	if p.ImageURL != "" {
+		if err := s.wahaService.SendImage(p.WahaAccountID, p.CustomerID, p.ImageURL, ""); err != nil {
+			log.Printf("[FollowUp] Failed to push WAHA image to %s: %v", p.CustomerID, err)
 		}
 	}
 	return nil

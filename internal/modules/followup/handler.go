@@ -18,6 +18,7 @@ type CreateFlowRequest struct {
 	ChannelType       string `json:"channelType"`
 	LineAccountID     string `json:"lineAccountId"`
 	WhatsappAccountID string `json:"whatsappAccountId"`
+	WahaAccountID     string `json:"wahaAccountId"`
 	TelegramAccountID string `json:"telegramAccountId"`
 	Name              string `json:"name"`
 	MessageText       string `json:"messageText"`
@@ -32,6 +33,7 @@ type UpdateFlowRequest struct {
 	ChannelType       string `json:"channelType"`
 	LineAccountID     string `json:"lineAccountId"`
 	WhatsappAccountID string `json:"whatsappAccountId"`
+	WahaAccountID     string `json:"wahaAccountId"`
 	TelegramAccountID string `json:"telegramAccountId"`
 	Name              string `json:"name"`
 	MessageText       string `json:"messageText"`
@@ -78,8 +80,8 @@ func (h *Handler) CreateFlow(c *fiber.Ctx) error {
 	if req.ChannelType == "line" && req.LineAccountID == "" {
 		return c.Status(400).JSON(fiber.Map{"message": "lineAccountId is required for LINE channel"})
 	}
-	if req.ChannelType == "whatsapp" && req.WhatsappAccountID == "" {
-		return c.Status(400).JSON(fiber.Map{"message": "whatsappAccountId is required for WhatsApp channel"})
+	if req.ChannelType == "whatsapp" && req.WhatsappAccountID == "" && req.WahaAccountID == "" {
+		return c.Status(400).JSON(fiber.Map{"message": "whatsappAccountId or wahaAccountId is required for WhatsApp channel"})
 	}
 	if req.ChannelType == "telegram" && req.TelegramAccountID == "" {
 		return c.Status(400).JSON(fiber.Map{"message": "telegramAccountId is required for Telegram channel"})
@@ -100,6 +102,7 @@ func (h *Handler) CreateFlow(c *fiber.Ctx) error {
 		ChannelType:       req.ChannelType,
 		LineAccountID:     req.LineAccountID,
 		WhatsappAccountID: req.WhatsappAccountID,
+		WahaAccountID:     req.WahaAccountID,
 		TelegramAccountID: req.TelegramAccountID,
 		Name:              req.Name,
 		MessageText:       req.MessageText,
@@ -145,6 +148,9 @@ func (h *Handler) UpdateFlow(c *fiber.Ctx) error {
 	}
 	if req.WhatsappAccountID != "" {
 		existing.WhatsappAccountID = req.WhatsappAccountID
+	}
+	if req.WahaAccountID != "" {
+		existing.WahaAccountID = req.WahaAccountID
 	}
 	if req.TelegramAccountID != "" {
 		existing.TelegramAccountID = req.TelegramAccountID
