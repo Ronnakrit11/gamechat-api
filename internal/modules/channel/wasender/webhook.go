@@ -177,14 +177,25 @@ func (h *WebhookHandler) Handle(c *fiber.Ctx) error {
 	// Update conversation last message
 	h.repo.UpdateConversationLastMessage(conversationID, content)
 
-	// Broadcast to WebSocket
+	// Broadcast to WebSocket. Built as an explicit map (rather than
+	// marshaling `message` directly) because Message's CreatedAt field is
+	// tagged json:"createdAt", but the frontend's realtime handler reads
+	// payload.message.timestamp.
 	h.hub.BroadcastToTenant(account.TenantID, realtime.Message{
 		Type: "new_message",
 		Payload: map[string]interface{}{
 			"conversationId": conversationID,
-			"message":        message,
-			"customerName":   contactName,
-			"customerId":     senderPhone,
+			"message": map[string]interface{}{
+				"id":             message.ID,
+				"conversationId": message.ConversationID,
+				"content":        message.Content,
+				"imageUrl":       message.ImageURL,
+				"sender":         message.Sender,
+				"status":         message.Status,
+				"timestamp":      message.CreatedAt,
+			},
+			"customerName": contactName,
+			"customerId":   senderPhone,
 		},
 	})
 

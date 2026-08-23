@@ -253,12 +253,12 @@ func (h *WebhookHandler) handleMessage(account *WAHAAccount, payload json.RawMes
 
 	// Broadcast conversation update
 	h.hub.BroadcastToTenant(account.TenantID, realtime.Message{
-		Type: "conversation_updated",
+		Type: "conversation_update",
 		Payload: map[string]interface{}{
-			"conversationId": conv.ID,
-			"lastMessage":    messageText,
-			"lastMessageAt":  now,
-			"customerName":   customerName,
+			"id":            conv.ID,
+			"lastMessage":   messageText,
+			"lastMessageAt": now,
+			"customerName":  customerName,
 		},
 	})
 
