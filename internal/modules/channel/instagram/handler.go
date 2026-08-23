@@ -197,15 +197,20 @@ func (h *Handler) GetOAuthURL(c *fiber.Ctx) error {
 
 	state := fmt.Sprintf("%d", os.Getpid())
 
-	authURL := fmt.Sprintf(
-		"https://www.facebook.com/v21.0/dialog/oauth?client_id=%s&redirect_uri=%s&scope=%s&response_type=code&state=%s",
-		clientID,
-		url.QueryEscape(redirectURI),
-		// Instagram API with Facebook Login scopes. The instagram_business_* names
-		// belong to Instagram Login (api.instagram.com) and are rejected here.
-		url.QueryEscape("instagram_basic,instagram_manage_messages,pages_show_list,pages_read_engagement,pages_manage_metadata"),
-		state,
-	)
+	params := url.Values{}
+	params.Set("client_id", clientID)
+	params.Set("redirect_uri", redirectURI)
+	// Instagram API with Facebook Login scopes. The instagram_business_* names
+	// belong to Instagram Login (api.instagram.com) and are rejected here.
+	params.Set("scope", "instagram_basic,instagram_manage_messages,pages_show_list,pages_read_engagement,pages_manage_metadata")
+	params.Set("response_type", "code")
+	params.Set("state", state)
+	// Without this, Facebook silently reuses whatever Pages/assets were
+	// granted on a prior login (e.g. from connecting a Facebook Page) instead
+	// of re-showing the asset picker with Instagram-linked Pages included.
+	params.Set("auth_type", "rerequest")
+
+	authURL := "https://www.facebook.com/v21.0/dialog/oauth?" + params.Encode()
 
 	return c.JSON(fiber.Map{
 		"authUrl": authURL,
