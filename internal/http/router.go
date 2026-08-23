@@ -160,8 +160,11 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 
 	// Platform owner routes (cross-tenant packages + account management)
 	platformRepo := platform.NewRepository(db)
-	platformService := platform.NewService(platformRepo, authService)
+	platformService := platform.NewService(platformRepo, authService, cfg.GoogleSigninClientID)
 	platformHandler := platform.NewHandler(platformService)
+
+	// Google Sign-In (public) — logs in, or registers + grants a 7-day trial package
+	authGroup.Post("/google", platformHandler.GoogleSignIn)
 
 	platformGroup := api.Group("/platform", middleware.Protected(cfg.JWTSecret), middleware.RequirePlatformOwner)
 	platformGroup.Get("/modules", platformHandler.ListModules)

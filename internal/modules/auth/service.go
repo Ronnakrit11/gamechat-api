@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -80,6 +81,62 @@ func (s *Service) Login(email, password string) (*User, string, error) {
 
 func (s *Service) GetByID(id string) (*User, error) {
 	return s.repo.GetByID(id)
+}
+
+// LoginOrRegisterGoogle finds a user by email, or creates one if none exists
+// yet. The caller (platform.Service) has already verified the email via
+// Google's ID token, so no password check happens here — a random,
+// never-shown password is set for newly created accounts, since the users
+// table requires one but this account will only ever be accessed via Google.
+// Returns (user, token, isNewUser, error).
+func (s *Service) LoginOrRegisterGoogle(email, name string) (*User, string, bool, error) {
+	existing, _ := s.repo.GetByEmail(email)
+	if existing != nil {
+		token, err := s.generateToken(existing)
+		if err != nil {
+			return nil, "", false, errors.New("failed to generate token")
+		}
+		return existing, token, false, nil
+	}
+
+	randomPassword := uuid.New().String()
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(randomPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, "", false, errors.New("failed to hash password")
+	}
+
+	if name == "" {
+		name = email
+	}
+
+	user := &User{
+		Email:          email,
+		Password:       string(hashedPassword),
+		Name:           name,
+		IsPrimaryOwner: true,
+	}
+
+	if err := s.repo.Create(user); err != nil {
+		return nil, "", false, errors.New("failed to create user")
+	}
+
+	token, err := s.generateToken(user)
+	if err != nil {
+		return nil, "", false, errors.New("failed to generate token")
+	}
+
+	return user, token, true, nil
+}
+
+// GenerateTokenForUser re-fetches a user and issues a fresh JWT. Used after a
+// side effect (like assigning a platform package) changes claims that were
+// already baked into a token issued earlier in the same request.
+func (s *Service) GenerateTokenForUser(id string) (string, error) {
+	user, err := s.repo.GetByID(id)
+	if err != nil {
+		return "", err
+	}
+	return s.generateToken(user)
 }
 
 func (s *Service) generateToken(user *User) (string, error) {

@@ -75,6 +75,20 @@ func (r *Repository) UpdatePackage(p *Package) error {
 	return err
 }
 
+// GetPackageByName looks up an active package by exact name (used to find/seed
+// the auto-assigned trial package for Google sign-ups).
+func (r *Repository) GetPackageByName(name string) (*Package, error) {
+	p := &Package{}
+	err := r.db.DB.QueryRow(`
+		SELECT id, name, COALESCE(description, ''), duration_days, COALESCE(modules, '{}'), is_active, created_at, updated_at
+		FROM platform_packages WHERE name = $1
+	`, name).Scan(&p.ID, &p.Name, &p.Description, &p.DurationDays, pq.Array(&p.Modules), &p.IsActive, &p.CreatedAt, &p.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
 func (r *Repository) DeletePackage(id string) error {
 	_, err := r.db.DB.Exec(`DELETE FROM platform_packages WHERE id = $1`, id)
 	return err

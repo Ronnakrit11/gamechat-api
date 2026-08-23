@@ -8,12 +8,13 @@ import (
 )
 
 type Service struct {
-	repo        *Repository
-	authService *auth.Service
+	repo           *Repository
+	authService    *auth.Service
+	googleClientID string
 }
 
-func NewService(repo *Repository, authService *auth.Service) *Service {
-	return &Service{repo: repo, authService: authService}
+func NewService(repo *Repository, authService *auth.Service, googleClientID string) *Service {
+	return &Service{repo: repo, authService: authService, googleClientID: googleClientID}
 }
 
 // ---- Packages ----
@@ -166,4 +167,68 @@ func (s *Service) Renew(userID string) (*Account, error) {
 
 func (s *Service) DeleteAccount(id string) error {
 	return s.repo.DeleteAccount(id)
+}
+
+// ---- Google Sign-In ----
+
+// trialPackageName is the platform package auto-assigned to new Google
+// sign-ups. Kept as one well-known name so repeated sign-ups reuse the same
+// package row instead of creating duplicates.
+const trialPackageName = "Trial 7 วัน"
+
+// getOrCreateTrialPackage returns the well-known trial package, creating it
+// (7 days, every module enabled) the first time a Google sign-up needs it.
+func (s *Service) getOrCreateTrialPackage() (*Package, error) {
+	if pkg, err := s.repo.GetPackageByName(trialPackageName); err == nil {
+		return pkg, nil
+	}
+
+	allModules := make([]string, 0, len(ModuleRegistry))
+	for _, m := range ModuleRegistry {
+		allModules = append(allModules, m.Key)
+	}
+
+	pkg := &Package{
+		Name:         trialPackageName,
+		Description:  "แพ็กเกจทดลองใช้งานฟรี 7 วัน สำหรับผู้สมัครใหม่ผ่าน Google",
+		DurationDays: 7,
+		Modules:      allModules,
+		IsActive:     true,
+	}
+	if err := s.repo.CreatePackage(pkg); err != nil {
+		return nil, err
+	}
+	return pkg, nil
+}
+
+// SignInWithGoogle verifies a Google Sign-In ID token, then logs the user in
+// (or registers them, if this is their first time). New accounts are
+// automatically granted the 7-day trial platform package.
+// Returns (user, jwt, isNewUser, error).
+func (s *Service) SignInWithGoogle(credential string) (*auth.User, string, bool, error) {
+	info, err := verifyGoogleIDToken(credential, s.googleClientID)
+	if err != nil {
+		return nil, "", false, err
+	}
+
+	user, token, isNew, err := s.authService.LoginOrRegisterGoogle(info.Email, info.Name)
+	if err != nil {
+		return nil, "", false, err
+	}
+
+	if isNew {
+		trialPkg, pkgErr := s.getOrCreateTrialPackage()
+		if pkgErr == nil {
+			if assignErr := s.assignPackage(user.ID, trialPkg.ID); assignErr == nil {
+				// The token above was generated before the trial package was
+				// assigned, so its claims don't carry the trial's module
+				// access yet — reissue it now that the assignment landed.
+				if freshToken, tokErr := s.authService.GenerateTokenForUser(user.ID); tokErr == nil {
+					token = freshToken
+				}
+			}
+		}
+	}
+
+	return user, token, isNew, nil
 }

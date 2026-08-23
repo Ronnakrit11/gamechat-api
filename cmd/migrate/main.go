@@ -327,6 +327,30 @@ CREATE INDEX IF NOT EXISTS idx_greeting_messages_facebook_page ON greeting_messa
 `,
 		},
 		{
+			name: "alter greeting_messages add whatsapp, waha and telegram account columns",
+			query: `
+ALTER TABLE greeting_messages ADD COLUMN IF NOT EXISTS whatsapp_account_id UUID REFERENCES whatsapp_accounts(id) ON DELETE SET NULL;
+ALTER TABLE greeting_messages ADD COLUMN IF NOT EXISTS telegram_account_id UUID REFERENCES telegram_accounts(id) ON DELETE SET NULL;
+ALTER TABLE greeting_messages ADD COLUMN IF NOT EXISTS waha_account_id UUID REFERENCES waha_accounts(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_greeting_messages_whatsapp_account ON greeting_messages(whatsapp_account_id);
+CREATE INDEX IF NOT EXISTS idx_greeting_messages_telegram_account ON greeting_messages(telegram_account_id);
+CREATE INDEX IF NOT EXISTS idx_greeting_messages_waha_account ON greeting_messages(waha_account_id);
+`,
+		},
+		{
+			name: "alter follow_up_flows add channel_type, whatsapp, waha and telegram account columns",
+			query: `
+ALTER TABLE follow_up_flows ALTER COLUMN line_account_id DROP NOT NULL;
+ALTER TABLE follow_up_flows ADD COLUMN IF NOT EXISTS channel_type VARCHAR(50) NOT NULL DEFAULT 'line';
+ALTER TABLE follow_up_flows ADD COLUMN IF NOT EXISTS whatsapp_account_id UUID REFERENCES whatsapp_accounts(id) ON DELETE CASCADE;
+ALTER TABLE follow_up_flows ADD COLUMN IF NOT EXISTS telegram_account_id UUID REFERENCES telegram_accounts(id) ON DELETE CASCADE;
+ALTER TABLE follow_up_flows ADD COLUMN IF NOT EXISTS waha_account_id UUID REFERENCES waha_accounts(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS idx_follow_up_flows_whatsapp_account ON follow_up_flows(whatsapp_account_id);
+CREATE INDEX IF NOT EXISTS idx_follow_up_flows_telegram_account ON follow_up_flows(telegram_account_id);
+CREATE INDEX IF NOT EXISTS idx_follow_up_flows_waha_account ON follow_up_flows(waha_account_id);
+`,
+		},
+		{
 			name: "alter facebook_pages add persistent_menu columns",
 			query: `
 ALTER TABLE facebook_pages ADD COLUMN IF NOT EXISTS persistent_menu_enabled BOOLEAN NOT NULL DEFAULT FALSE;

@@ -24,6 +24,7 @@ type Config struct {
 	BackendURL            string
 	GoogleClientID        string
 	GoogleClientSecret    string
+	GoogleSigninClientID  string
 }
 
 func Load() (*Config, error) {
@@ -45,6 +46,7 @@ func Load() (*Config, error) {
 		BackendURL:            getEnv("BACKEND_URL", ""),
 		GoogleClientID:        getEnv("GOOGLE_CLIENT_ID", ""),
 		GoogleClientSecret:    getEnv("GOOGLE_CLIENT_SECRET", ""),
+		GoogleSigninClientID:  getEnv("GOOGLE_SIGNIN_CLIENT_ID", ""),
 	}
 
 	// Validate critical configuration

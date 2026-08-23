@@ -177,3 +177,34 @@ func (h *Handler) DeleteAccount(c *fiber.Ctx) error {
 	}
 	return c.SendStatus(fiber.StatusNoContent)
 }
+
+// ---- Google Sign-In ----
+
+type googleSignInRequest struct {
+	Credential string `json:"credential"`
+}
+
+func (h *Handler) GoogleSignIn(c *fiber.Ctx) error {
+	var req googleSignInRequest
+	if err := c.BodyParser(&req); err != nil {
+		return fail(c, fiber.StatusBadRequest, "Invalid request body")
+	}
+	if req.Credential == "" {
+		return fail(c, fiber.StatusBadRequest, "credential is required")
+	}
+
+	user, token, isNewUser, err := h.service.SignInWithGoogle(req.Credential)
+	if err != nil {
+		return fail(c, fiber.StatusUnauthorized, err.Error())
+	}
+
+	return c.JSON(fiber.Map{
+		"token": token,
+		"user": fiber.Map{
+			"id":    user.ID,
+			"email": user.Email,
+			"name":  user.Name,
+		},
+		"isNewUser": isNewUser,
+	})
+}
