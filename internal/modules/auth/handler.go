@@ -148,45 +148,14 @@ func (h *Handler) ListUsers(c *fiber.Ctx) error {
 	return c.JSON(users)
 }
 
+// CreateUser is retired: self-service user creation by tenant owners is no
+// longer allowed. Only the platform owner can create new accounts now, via
+// POST /api/platform/accounts.
 func (h *Handler) CreateUser(c *fiber.Ctx) error {
-	tenantID := c.Locals("tenantId").(string)
-	role := c.Locals("role")
-
-	if role != "owner" {
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
-			"error":   true,
-			"message": "Only owners can create users",
-		})
-	}
-
-	var req CreateUserRequest
-	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error":   true,
-			"message": "Invalid request body",
-		})
-	}
-
-	if req.Email == "" || req.Password == "" || req.Name == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error":   true,
-			"message": "Email, password, and name are required",
-		})
-	}
-
-	if req.Role == "" {
-		req.Role = "user"
-	}
-
-	user, err := h.service.CreateUserInTenant(req.Email, req.Password, req.Name, tenantID, req.Role, req.AllowedChannels, req.PackageID)
-	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error":   true,
-			"message": err.Error(),
-		})
-	}
-
-	return c.Status(fiber.StatusCreated).JSON(user)
+	return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+		"error":   true,
+		"message": "Creating users here is disabled. Only the platform owner can create new accounts.",
+	})
 }
 
 func (h *Handler) UpdateUser(c *fiber.Ctx) error {
