@@ -644,6 +644,24 @@ CREATE INDEX IF NOT EXISTS idx_ttm_assessments_patient ON ttm_assessments(patien
 CREATE INDEX IF NOT EXISTS idx_ttm_assessments_record ON ttm_assessments(record_id);
 `,
 		},
+		{
+			name: "work_shifts table and admins.work_shift_id",
+			query: `
+CREATE TABLE IF NOT EXISTS work_shifts (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id   UUID NOT NULL,
+    name        VARCHAR(255) NOT NULL,
+    start_time  TIME NOT NULL,
+    end_time    TIME NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_work_shifts_tenant ON work_shifts(tenant_id);
+
+ALTER TABLE admins ADD COLUMN IF NOT EXISTS work_shift_id UUID REFERENCES work_shifts(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_admins_work_shift ON admins(work_shift_id);
+`,
+		},
 	}
 
 	for _, m := range queries {

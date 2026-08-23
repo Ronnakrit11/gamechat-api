@@ -2,6 +2,7 @@ package admin
 
 import (
 	"errors"
+	"log"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -56,6 +57,7 @@ func (s *Service) Create(tenantID, email, password, name, role string, workShift
 	}
 
 	if err := s.repo.Create(admin); err != nil {
+		log.Printf("[Admin] Failed to create admin (tenant=%s, email=%s): %v", tenantID, email, err)
 		return nil, errors.New("failed to create admin")
 	}
 
