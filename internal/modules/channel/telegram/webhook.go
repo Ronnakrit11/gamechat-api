@@ -14,11 +14,29 @@ import (
 	"github.com/ronnakrit/chat-api/internal/storage"
 )
 
+// BotAutoReplyFunc is invoked after saving an incoming customer message, to run
+// keyword/AI auto-reply if enabled for the conversation.
+type BotAutoReplyFunc func(conversationID, tenantID, customerMessage string)
+
+// GreetingFlowFunc checks if the incoming message matches a greeting flow trigger.
+// accountID is the internal telegram_accounts.id. Returns true if the flow handled the message.
+type GreetingFlowFunc func(accountID, customerID, conversationID, messageText string) bool
+
+// GreetingSendFunc sends the greeting message for new conversations (cooldown checked internally).
+type GreetingSendFunc func(accountID, customerID, conversationID string) error
+
+// FollowUpAutoEnrollFunc enrolls a conversation into the default follow-up flow for the channel account.
+type FollowUpAutoEnrollFunc func(conversationID, channelType, accountID string)
+
 type WebhookHandler struct {
-	repo    *Repository
-	hub     *realtime.Hub
-	r2      *storage.R2Storage
-	manager *TelegramManager
+	repo               *Repository
+	hub                *realtime.Hub
+	r2                 *storage.R2Storage
+	manager            *TelegramManager
+	botAutoReply       BotAutoReplyFunc
+	greetingFlow       GreetingFlowFunc
+	greetingSend       GreetingSendFunc
+	followUpAutoEnroll FollowUpAutoEnrollFunc
 }
 
 func NewWebhookHandler(repo *Repository, hub *realtime.Hub, r2 *storage.R2Storage) *WebhookHandler {
@@ -31,6 +49,45 @@ func NewWebhookHandler(repo *Repository, hub *realtime.Hub, r2 *storage.R2Storag
 
 func (h *WebhookHandler) SetManager(manager *TelegramManager) {
 	h.manager = manager
+}
+
+func (h *WebhookHandler) SetBotAutoReply(fn BotAutoReplyFunc) {
+	h.botAutoReply = fn
+}
+
+func (h *WebhookHandler) SetGreetingHooks(flowFn GreetingFlowFunc, sendFn GreetingSendFunc) {
+	h.greetingFlow = flowFn
+	h.greetingSend = sendFn
+}
+
+func (h *WebhookHandler) SetFollowUpAutoEnroll(fn FollowUpAutoEnrollFunc) {
+	h.followUpAutoEnroll = fn
+}
+
+// runPostSaveHooks runs greeting flow / greeting send / bot auto-reply / follow-up
+// enrollment after an incoming Telegram message has been saved. customerID is the
+// Telegram user ID (string form) used as the greeting/flow recipient.
+func (h *WebhookHandler) runPostSaveHooks(account *TelegramAccount, customerID, conversationID, messageText string) {
+	flowHandled := false
+	if h.greetingFlow != nil && messageText != "" {
+		flowHandled = h.greetingFlow(account.ID, customerID, conversationID, messageText)
+	}
+
+	if !flowHandled && h.greetingSend != nil {
+		go func() {
+			if err := h.greetingSend(account.ID, customerID, conversationID); err != nil {
+				log.Printf("[Greeting] Failed to send Telegram greeting for conversation %s: %v", conversationID, err)
+			}
+		}()
+	}
+
+	if !flowHandled && h.botAutoReply != nil && messageText != "" {
+		go h.botAutoReply(conversationID, account.TenantID, messageText)
+	}
+
+	if h.followUpAutoEnroll != nil {
+		go h.followUpAutoEnroll(conversationID, "telegram", account.ID)
+	}
 }
 
 type IncomingMessage struct {
@@ -163,6 +220,8 @@ func (h *WebhookHandler) handleMessage(account *TelegramAccount, msg *IncomingMe
 	}
 
 	log.Printf("Telegram webhook: processed message from %s in conversation %s", customerName, conv.ID)
+
+	h.runPostSaveHooks(account, customerID, conv.ID, messageText)
 }
 
 // HandleIncomingMessage handles messages from MTProto updates
@@ -193,7 +252,7 @@ func (h *WebhookHandler) HandleIncomingMessage(ctx context.Context, accountID st
 			customerName = "@" + user.Username
 		}
 		chatID = user.ID
-		
+
 		// Download and upload user photo to R2 if available
 		if user.Photo != nil && h.manager != nil && h.r2 != nil {
 			photoData, err := h.manager.DownloadUserPhoto(accountID, user)
@@ -275,4 +334,6 @@ func (h *WebhookHandler) HandleIncomingMessage(ctx context.Context, accountID st
 	}
 
 	log.Printf("Telegram MTProto: received message from %s: %s", customerName, messageText)
+
+	h.runPostSaveHooks(account, customerID, conv.ID, messageText)
 }

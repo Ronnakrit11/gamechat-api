@@ -15,31 +15,37 @@ func NewHandler(service *Service) *Handler {
 }
 
 type CreateFlowRequest struct {
-	LineAccountID    string `json:"lineAccountId"`
-	Name             string `json:"name"`
-	MessageText      string `json:"messageText"`
-	ImageURL         string `json:"imageUrl"`
-	MaxPushes        int    `json:"maxPushes"`
-	IntervalMinutes  int    `json:"intervalMinutes"`
-	AllowedStartHour int    `json:"allowedStartHour"`
-	AllowedEndHour   int    `json:"allowedEndHour"`
+	ChannelType       string `json:"channelType"`
+	LineAccountID     string `json:"lineAccountId"`
+	WhatsappAccountID string `json:"whatsappAccountId"`
+	TelegramAccountID string `json:"telegramAccountId"`
+	Name              string `json:"name"`
+	MessageText       string `json:"messageText"`
+	ImageURL          string `json:"imageUrl"`
+	MaxPushes         int    `json:"maxPushes"`
+	IntervalMinutes   int    `json:"intervalMinutes"`
+	AllowedStartHour  int    `json:"allowedStartHour"`
+	AllowedEndHour    int    `json:"allowedEndHour"`
 }
 
 type UpdateFlowRequest struct {
-	LineAccountID    string `json:"lineAccountId"`
-	Name             string `json:"name"`
-	MessageText      string `json:"messageText"`
-	ImageURL         string `json:"imageUrl"`
-	MaxPushes        int    `json:"maxPushes"`
-	IntervalMinutes  int    `json:"intervalMinutes"`
-	AllowedStartHour int    `json:"allowedStartHour"`
-	AllowedEndHour   int    `json:"allowedEndHour"`
-	IsActive         *bool  `json:"isActive"`
+	ChannelType       string `json:"channelType"`
+	LineAccountID     string `json:"lineAccountId"`
+	WhatsappAccountID string `json:"whatsappAccountId"`
+	TelegramAccountID string `json:"telegramAccountId"`
+	Name              string `json:"name"`
+	MessageText       string `json:"messageText"`
+	ImageURL          string `json:"imageUrl"`
+	MaxPushes         int    `json:"maxPushes"`
+	IntervalMinutes   int    `json:"intervalMinutes"`
+	AllowedStartHour  int    `json:"allowedStartHour"`
+	AllowedEndHour    int    `json:"allowedEndHour"`
+	IsActive          *bool  `json:"isActive"`
 }
 
 type PaymentStatusRequest struct {
 	Status        string `json:"status"`
-	LineAccountID string `json:"lineAccountId"`
+	LineAccountID string `json:"lineAccountId"` // deprecated, kept for backward compatibility; ignored
 }
 
 func (h *Handler) ListFlows(c *fiber.Ctx) error {
@@ -62,8 +68,21 @@ func (h *Handler) CreateFlow(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"message": "Invalid request"})
 	}
 
-	if req.Name == "" || req.LineAccountID == "" {
-		return c.Status(400).JSON(fiber.Map{"message": "name and lineAccountId are required"})
+	if req.ChannelType == "" {
+		req.ChannelType = "line"
+	}
+
+	if req.Name == "" {
+		return c.Status(400).JSON(fiber.Map{"message": "name is required"})
+	}
+	if req.ChannelType == "line" && req.LineAccountID == "" {
+		return c.Status(400).JSON(fiber.Map{"message": "lineAccountId is required for LINE channel"})
+	}
+	if req.ChannelType == "whatsapp" && req.WhatsappAccountID == "" {
+		return c.Status(400).JSON(fiber.Map{"message": "whatsappAccountId is required for WhatsApp channel"})
+	}
+	if req.ChannelType == "telegram" && req.TelegramAccountID == "" {
+		return c.Status(400).JSON(fiber.Map{"message": "telegramAccountId is required for Telegram channel"})
 	}
 
 	if req.MaxPushes <= 0 {
@@ -77,21 +96,24 @@ func (h *Handler) CreateFlow(c *fiber.Ctx) error {
 	}
 
 	flow := &FollowUpFlow{
-		TenantID:         tenantID,
-		LineAccountID:    req.LineAccountID,
-		Name:             req.Name,
-		MessageText:      req.MessageText,
-		ImageURL:         req.ImageURL,
-		MaxPushes:        req.MaxPushes,
-		IntervalMinutes:  req.IntervalMinutes,
-		AllowedStartHour: req.AllowedStartHour,
-		AllowedEndHour:   req.AllowedEndHour,
-		IsActive:         true,
+		TenantID:          tenantID,
+		ChannelType:       req.ChannelType,
+		LineAccountID:     req.LineAccountID,
+		WhatsappAccountID: req.WhatsappAccountID,
+		TelegramAccountID: req.TelegramAccountID,
+		Name:              req.Name,
+		MessageText:       req.MessageText,
+		ImageURL:          req.ImageURL,
+		MaxPushes:         req.MaxPushes,
+		IntervalMinutes:   req.IntervalMinutes,
+		AllowedStartHour:  req.AllowedStartHour,
+		AllowedEndHour:    req.AllowedEndHour,
+		IsActive:          true,
 	}
 
 	created, err := h.service.CreateFlow(flow)
 	if err != nil {
-		log.Printf("[CreateFlow] ERROR: %v | tenantID=%s lineAccountID=%s name=%s", err, tenantID, req.LineAccountID, req.Name)
+		log.Printf("[CreateFlow] ERROR: %v | tenantID=%s channelType=%s name=%s", err, tenantID, req.ChannelType, req.Name)
 		return c.Status(500).JSON(fiber.Map{"message": "Failed to create flow", "error": err.Error()})
 	}
 
@@ -115,8 +137,17 @@ func (h *Handler) UpdateFlow(c *fiber.Ctx) error {
 	if req.Name != "" {
 		existing.Name = req.Name
 	}
+	if req.ChannelType != "" {
+		existing.ChannelType = req.ChannelType
+	}
 	if req.LineAccountID != "" {
 		existing.LineAccountID = req.LineAccountID
+	}
+	if req.WhatsappAccountID != "" {
+		existing.WhatsappAccountID = req.WhatsappAccountID
+	}
+	if req.TelegramAccountID != "" {
+		existing.TelegramAccountID = req.TelegramAccountID
 	}
 	if req.MessageText != "" {
 		existing.MessageText = req.MessageText
@@ -185,11 +216,7 @@ func (h *Handler) SetPaymentStatus(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"message": "status must be 'paid' or 'pending'"})
 	}
 
-	if req.Status == "pending" && req.LineAccountID == "" {
-		return c.Status(400).JSON(fiber.Map{"message": "lineAccountId is required for pending status"})
-	}
-
-	if err := h.service.SetPaymentStatus(conversationID, req.LineAccountID, req.Status); err != nil {
+	if err := h.service.SetPaymentStatus(conversationID, req.Status); err != nil {
 		return c.Status(500).JSON(fiber.Map{"message": err.Error()})
 	}
 

@@ -481,12 +481,16 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 		AISettingsService: aiSettingsService,
 		LineService:       lineService,
 		FacebookService:   facebookService,
+		WhatsappService:   whatsappService,
+		TelegramService:   telegramService,
 		MessageRepo:       messageRepo,
 		Hub:               hub,
 	})
 
 	lineWebhook.SetBotAutoReply(botAutoReplyFn)
 	facebookWebhook.SetBotAutoReply(botAutoReplyFn)
+	whatsappWebhook.SetBotAutoReply(botAutoReplyFn)
+	telegramWebhook.SetBotAutoReply(botAutoReplyFn)
 
 	// Tag routes
 	tagRepo := tag.NewRepository(db)
@@ -627,6 +631,8 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	// Follow-up Flow routes
 	followUpRepo := followup.NewRepository(db)
 	followUpService := followup.NewService(followUpRepo, lineService, messageRepo, hub)
+	followUpService.SetWhatsappRepository(whatsappRepo)
+	followUpService.SetTelegramChannel(telegramRepo, telegramService.GetManager())
 	followUpHandler := followup.NewHandler(followUpService)
 
 	followUpGroup := api.Group("/follow-up-flows", middleware.Protected(cfg.JWTSecret))
@@ -647,10 +653,23 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	greetingService.SetAIKnowledgeService(aiKnowledgeService, cfg.OpenAIAPIKey)
 	greetingService.SetBookingService(bookingService)
 	greetingService.SetFacebookRepository(facebookRepo)
+	greetingService.SetWhatsappRepository(whatsappRepo)
+	greetingService.SetTelegramChannel(telegramRepo, telegramService.GetManager())
 	greetingHandler := greeting.NewHandler(greetingService)
 
-	// Wire Facebook webhook greeting hooks
+	// Wire per-channel webhook greeting hooks
 	facebookWebhook.SetGreetingHooks(greetingService.HandleFlowReplyForFacebook, greetingService.SendGreetingForFacebook)
+	whatsappWebhook.SetGreetingHooks(greetingService.HandleFlowReplyForWhatsapp, greetingService.SendGreetingForWhatsapp)
+	telegramWebhook.SetGreetingHooks(greetingService.HandleFlowReplyForTelegram, greetingService.SendGreetingForTelegram)
+
+	// Wire follow-up auto-enrollment for WhatsApp / Telegram (LINE is enrolled via the queue handler)
+	followUpAutoEnroll := func(conversationID, channelType, accountID string) {
+		if err := followUpService.AutoEnroll(conversationID, channelType, accountID); err != nil {
+			log.Printf("[FollowUp] Auto-enroll skipped for conversation %s: %v", conversationID, err)
+		}
+	}
+	whatsappWebhook.SetFollowUpAutoEnroll(followUpAutoEnroll)
+	telegramWebhook.SetFollowUpAutoEnroll(followUpAutoEnroll)
 
 	greetingGroup := api.Group("/greeting-messages", middleware.Protected(cfg.JWTSecret))
 	greetingGroup.Get("/", greetingHandler.List)

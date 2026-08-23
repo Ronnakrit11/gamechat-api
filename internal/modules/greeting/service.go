@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,8 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/booking"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/facebook"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/line"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/telegram"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/whatsapp"
 	"github.com/ronnakrit/chat-api/internal/modules/message"
 	"github.com/ronnakrit/chat-api/internal/modules/spabooking"
 	"github.com/ronnakrit/chat-api/internal/modules/telegramnotify"
@@ -29,6 +32,9 @@ type Service struct {
 	nodeRepo           *NodeRepository
 	lineService        *line.Service
 	facebookRepo       *facebook.Repository
+	whatsappRepo       *whatsapp.Repository
+	telegramRepo       *telegram.Repository
+	telegramManager    *telegram.TelegramManager
 	messageRepo        *message.Repository
 	hub                *realtime.Hub
 	telegramNotify     *telegramnotify.Service
@@ -112,6 +118,60 @@ func (s *facebookSender) GetUserName(userID string) string {
 }
 func (s *facebookSender) TenantID() string { return s.page.TenantID }
 
+// whatsappSender implements MessageSender for WhatsApp Business accounts.
+type whatsappSender struct {
+	client  *whatsapp.Client
+	account *whatsapp.WhatsAppAccount
+}
+
+func (s *whatsappSender) ChannelType() string { return "whatsapp" }
+func (s *whatsappSender) ChannelName() string { return s.account.Name }
+func (s *whatsappSender) SendText(recipientID, text string, quickReplies []string) error {
+	// WhatsApp Business API doesn't support free-form quick-reply buttons outside
+	// approved templates, so quick replies are sent as plain text.
+	_, err := s.client.SendTextMessage(recipientID, text)
+	return err
+}
+func (s *whatsappSender) SendImage(recipientID, imageURL string) error {
+	_, err := s.client.SendImageMessage(recipientID, imageURL, "")
+	return err
+}
+func (s *whatsappSender) SendFlexMessage(recipientID, altText string, contents map[string]interface{}) error {
+	_, err := s.client.SendTextMessage(recipientID, altText)
+	return err
+}
+func (s *whatsappSender) GetUserName(userID string) string { return "คุณพี่" }
+func (s *whatsappSender) TenantID() string                 { return s.account.TenantID }
+
+// telegramSender implements MessageSender for Telegram (MTProto) accounts.
+type telegramSender struct {
+	manager *telegram.TelegramManager
+	account *telegram.TelegramAccount
+}
+
+func (s *telegramSender) ChannelType() string { return "telegram" }
+func (s *telegramSender) ChannelName() string { return s.account.Name }
+func (s *telegramSender) SendText(recipientID, text string, quickReplies []string) error {
+	chatID, err := strconv.ParseInt(recipientID, 10, 64)
+	if err != nil {
+		return err
+	}
+	return s.manager.SendMessage(s.account.ID, chatID, 0, text)
+}
+func (s *telegramSender) SendImage(recipientID, imageURL string) error {
+	// MTProto photo upload isn't implemented — send the image URL as a text message.
+	chatID, err := strconv.ParseInt(recipientID, 10, 64)
+	if err != nil {
+		return err
+	}
+	return s.manager.SendMessage(s.account.ID, chatID, 0, imageURL)
+}
+func (s *telegramSender) SendFlexMessage(recipientID, altText string, contents map[string]interface{}) error {
+	return s.SendText(recipientID, altText, nil)
+}
+func (s *telegramSender) GetUserName(userID string) string { return "คุณพี่" }
+func (s *telegramSender) TenantID() string                 { return s.account.TenantID }
+
 func (s *Service) SetBookingService(svc *booking.Service) {
 	s.bookingService = svc
 }
@@ -140,6 +200,15 @@ func (s *Service) SetTelegramNotifyService(tn *telegramnotify.Service) {
 
 func (s *Service) SetFacebookRepository(repo *facebook.Repository) {
 	s.facebookRepo = repo
+}
+
+func (s *Service) SetWhatsappRepository(repo *whatsapp.Repository) {
+	s.whatsappRepo = repo
+}
+
+func (s *Service) SetTelegramChannel(repo *telegram.Repository, manager *telegram.TelegramManager) {
+	s.telegramRepo = repo
+	s.telegramManager = manager
 }
 
 func (s *Service) SetAIKnowledgeService(aiKnowledge *aiknowledge.Service, openaiApiKey string) {
@@ -175,38 +244,60 @@ func (s *Service) Delete(tenantID, id string) error {
 }
 
 // Clone duplicates a greeting message and all its flow nodes to a new (or same) channel account.
-func (s *Service) Clone(tenantID, sourceID, channelType, targetLineAccountID, targetFacebookPageID string) (*GreetingMessage, error) {
+type CloneTarget struct {
+	ChannelType       string
+	LineAccountID     string
+	FacebookPageID    string
+	WhatsappAccountID string
+	TelegramAccountID string
+}
+
+func (s *Service) Clone(tenantID, sourceID string, target CloneTarget) (*GreetingMessage, error) {
 	// Get source greeting
 	src, err := s.repo.Get(tenantID, sourceID)
 	if err != nil {
 		return nil, err
 	}
 
+	channelType := target.ChannelType
 	if channelType == "" {
 		channelType = src.ChannelType
 	}
 
 	// Create new greeting
 	newG := &GreetingMessage{
-		TenantID:       tenantID,
-		ChannelType:    channelType,
-		LineAccountID:  targetLineAccountID,
-		FacebookPageID: targetFacebookPageID,
-		MessageText:    src.MessageText,
-		ImageURL:       src.ImageURL,
-		QuickReplies:   src.QuickReplies,
-		IsActive:       false, // cloned as inactive
+		TenantID:          tenantID,
+		ChannelType:       channelType,
+		LineAccountID:     target.LineAccountID,
+		FacebookPageID:    target.FacebookPageID,
+		WhatsappAccountID: target.WhatsappAccountID,
+		TelegramAccountID: target.TelegramAccountID,
+		MessageText:       src.MessageText,
+		ImageURL:          src.ImageURL,
+		QuickReplies:      src.QuickReplies,
+		IsActive:          false, // cloned as inactive
 	}
-	if channelType == "line" {
-		if targetLineAccountID == "" {
+	switch channelType {
+	case "line":
+		if newG.LineAccountID == "" {
 			newG.LineAccountID = src.LineAccountID
 		}
-		newG.FacebookPageID = ""
-	} else if channelType == "facebook" {
-		if targetFacebookPageID == "" {
+		newG.FacebookPageID, newG.WhatsappAccountID, newG.TelegramAccountID = "", "", ""
+	case "facebook":
+		if newG.FacebookPageID == "" {
 			newG.FacebookPageID = src.FacebookPageID
 		}
-		newG.LineAccountID = ""
+		newG.LineAccountID, newG.WhatsappAccountID, newG.TelegramAccountID = "", "", ""
+	case "whatsapp":
+		if newG.WhatsappAccountID == "" {
+			newG.WhatsappAccountID = src.WhatsappAccountID
+		}
+		newG.LineAccountID, newG.FacebookPageID, newG.TelegramAccountID = "", "", ""
+	case "telegram":
+		if newG.TelegramAccountID == "" {
+			newG.TelegramAccountID = src.TelegramAccountID
+		}
+		newG.LineAccountID, newG.FacebookPageID, newG.WhatsappAccountID = "", "", ""
 	}
 	newG.ID = uuid.New().String()
 	if err := s.repo.Create(newG); err != nil {
@@ -276,6 +367,34 @@ func (s *Service) SendGreetingForFacebook(pageID, senderID, conversationID strin
 	}
 	sender := &facebookSender{client: facebook.NewClient(page.PageAccessToken, page.PageID), page: page}
 	return s.sendGreetingInternal(sender, pageID, senderID, conversationID)
+}
+
+// SendGreetingForWhatsapp sends the greeting message to a new customer via WhatsApp.
+func (s *Service) SendGreetingForWhatsapp(accountID, customerID, conversationID string) error {
+	if s.whatsappRepo == nil {
+		return nil
+	}
+	account, err := s.whatsappRepo.GetByIDWithSecret(accountID)
+	if err != nil {
+		log.Printf("[Greeting] Failed to get WhatsApp account %s: %v", accountID, err)
+		return err
+	}
+	sender := &whatsappSender{client: whatsapp.NewClient(account.AccessToken, account.PhoneNumberID), account: account}
+	return s.sendGreetingInternal(sender, accountID, customerID, conversationID)
+}
+
+// SendGreetingForTelegram sends the greeting message to a new customer via Telegram.
+func (s *Service) SendGreetingForTelegram(accountID, customerID, conversationID string) error {
+	if s.telegramRepo == nil || s.telegramManager == nil {
+		return nil
+	}
+	account, err := s.telegramRepo.GetByID(accountID)
+	if err != nil {
+		log.Printf("[Greeting] Failed to get Telegram account %s: %v", accountID, err)
+		return err
+	}
+	sender := &telegramSender{manager: s.telegramManager, account: account}
+	return s.sendGreetingInternal(sender, accountID, customerID, conversationID)
 }
 
 // sendGreetingInternal is the channel-agnostic greeting sender.
@@ -469,6 +588,34 @@ func (s *Service) HandleFlowReplyForFacebook(pageID, senderID, conversationID, m
 	}
 	sender := &facebookSender{client: facebook.NewClient(page.PageAccessToken, page.PageID), page: page}
 	return s.handleFlowReplyInternal(sender, senderID, conversationID, messageText)
+}
+
+// HandleFlowReplyForWhatsapp checks if an incoming WhatsApp message matches a flow node trigger.
+func (s *Service) HandleFlowReplyForWhatsapp(accountID, customerID, conversationID, messageText string) bool {
+	if s.whatsappRepo == nil {
+		return false
+	}
+	account, err := s.whatsappRepo.GetByIDWithSecret(accountID)
+	if err != nil {
+		log.Printf("[GreetingFlow] Failed to get WhatsApp account %s: %v", accountID, err)
+		return false
+	}
+	sender := &whatsappSender{client: whatsapp.NewClient(account.AccessToken, account.PhoneNumberID), account: account}
+	return s.handleFlowReplyInternal(sender, customerID, conversationID, messageText)
+}
+
+// HandleFlowReplyForTelegram checks if an incoming Telegram message matches a flow node trigger.
+func (s *Service) HandleFlowReplyForTelegram(accountID, customerID, conversationID, messageText string) bool {
+	if s.telegramRepo == nil || s.telegramManager == nil {
+		return false
+	}
+	account, err := s.telegramRepo.GetByID(accountID)
+	if err != nil {
+		log.Printf("[GreetingFlow] Failed to get Telegram account %s: %v", accountID, err)
+		return false
+	}
+	sender := &telegramSender{manager: s.telegramManager, account: account}
+	return s.handleFlowReplyInternal(sender, customerID, conversationID, messageText)
 }
 
 // handleFlowReplyInternal is the channel-agnostic flow reply handler.
@@ -736,6 +883,10 @@ func channelAccountID(sender MessageSender) string {
 		return s.account.ID
 	case *facebookSender:
 		return s.page.ID
+	case *whatsappSender:
+		return s.account.ID
+	case *telegramSender:
+		return s.account.ID
 	}
 	return ""
 }

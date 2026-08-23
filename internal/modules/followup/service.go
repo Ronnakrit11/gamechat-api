@@ -7,15 +7,20 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/line"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/telegram"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/whatsapp"
 	"github.com/ronnakrit/chat-api/internal/modules/message"
 	"github.com/ronnakrit/chat-api/internal/realtime"
 )
 
 type Service struct {
-	repo        *Repository
-	lineService *line.Service
-	messageRepo *message.Repository
-	hub         *realtime.Hub
+	repo            *Repository
+	lineService     *line.Service
+	whatsappRepo    *whatsapp.Repository
+	telegramRepo    *telegram.Repository
+	telegramManager *telegram.TelegramManager
+	messageRepo     *message.Repository
+	hub             *realtime.Hub
 }
 
 func NewService(repo *Repository, lineService *line.Service, messageRepo *message.Repository, hub *realtime.Hub) *Service {
@@ -25,6 +30,15 @@ func NewService(repo *Repository, lineService *line.Service, messageRepo *messag
 		messageRepo: messageRepo,
 		hub:         hub,
 	}
+}
+
+func (s *Service) SetWhatsappRepository(repo *whatsapp.Repository) {
+	s.whatsappRepo = repo
+}
+
+func (s *Service) SetTelegramChannel(repo *telegram.Repository, manager *telegram.TelegramManager) {
+	s.telegramRepo = repo
+	s.telegramManager = manager
 }
 
 // --- Flow CRUD ---
@@ -59,8 +73,8 @@ func (s *Service) DeleteFlow(tenantID, id string) error {
 // --- Auto Enrollment ---
 
 // AutoEnroll automatically enrolls a conversation into the default follow-up flow
-// for the given LINE account. Skips if no active flow exists or if already enrolled.
-func (s *Service) AutoEnroll(conversationID, lineAccountID string) error {
+// for the given channel account. Skips if no active flow exists or if already enrolled.
+func (s *Service) AutoEnroll(conversationID, channelType, accountID string) error {
 	// Check if already enrolled in any active follow-up
 	existing, err := s.repo.GetFollowUp(conversationID)
 	if err == nil && existing != nil && existing.IsActive {
@@ -68,8 +82,8 @@ func (s *Service) AutoEnroll(conversationID, lineAccountID string) error {
 		return nil
 	}
 
-	// Find default active flow for this LINE account
-	flow, err := s.repo.GetDefaultFlowForLineAccount(lineAccountID)
+	// Find default active flow for this channel account
+	flow, err := s.repo.GetDefaultFlowForChannel(channelType, accountID)
 	if err != nil {
 		// No active flow — not an error, just skip
 		return nil
@@ -97,15 +111,20 @@ func (s *Service) GetPaymentStatus(conversationID string) (*ConversationFollowUp
 	return s.repo.GetFollowUp(conversationID)
 }
 
-func (s *Service) SetPaymentStatus(conversationID, lineAccountID, status string) error {
+func (s *Service) SetPaymentStatus(conversationID, status string) error {
 	if status == "paid" {
 		return s.repo.SetPaymentStatus(conversationID, "paid")
 	}
 
-	// status == "pending" — find or create follow-up
-	flow, err := s.repo.GetDefaultFlowForLineAccount(lineAccountID)
+	// status == "pending" — find or create follow-up, using the conversation's own channel
+	channelType, accountID, err := s.repo.GetConversationChannel(conversationID)
 	if err != nil {
-		return fmt.Errorf("no active flow for this LINE account: %w", err)
+		return fmt.Errorf("failed to resolve conversation channel: %w", err)
+	}
+
+	flow, err := s.repo.GetDefaultFlowForChannel(channelType, accountID)
+	if err != nil {
+		return fmt.Errorf("no active follow-up flow for this channel account: %w", err)
 	}
 
 	fu := &ConversationFollowUp{
@@ -139,28 +158,18 @@ func (s *Service) ProcessPendingPushes() {
 	log.Printf("[FollowUp] Processing %d pending pushes", len(pushes))
 
 	for _, p := range pushes {
-		// Get LINE account with access token
-		account, err := s.lineService.GetByIDWithSecret(p.LineAccountID)
-		if err != nil {
-			log.Printf("[FollowUp] Failed to get LINE account %s: %v", p.LineAccountID, err)
+		var sendErr error
+		switch p.ChannelType {
+		case "whatsapp":
+			sendErr = s.pushWhatsapp(p)
+		case "telegram":
+			sendErr = s.pushTelegram(p)
+		default:
+			sendErr = s.pushLine(p)
+		}
+		if sendErr != nil {
+			log.Printf("[FollowUp] Failed to push to conversation %s (%s): %v", p.ConversationID, p.ChannelType, sendErr)
 			continue
-		}
-
-		client := line.NewClient(account.AccessToken)
-
-		// Send text message
-		if p.MessageText != "" {
-			if err := client.PushMessage(p.CustomerID, p.MessageText); err != nil {
-				log.Printf("[FollowUp] Failed to push message to %s: %v", p.CustomerID, err)
-				continue
-			}
-		}
-
-		// Send image if present
-		if p.ImageURL != "" {
-			if err := client.PushImageMessage(p.CustomerID, p.ImageURL); err != nil {
-				log.Printf("[FollowUp] Failed to push image to %s: %v", p.CustomerID, err)
-			}
 		}
 
 		newCount := p.PushCount + 1
@@ -212,4 +221,76 @@ func (s *Service) ProcessPendingPushes() {
 
 		log.Printf("[FollowUp] Pushed message %d/%d to conversation %s", newCount, p.MaxPushes, p.ConversationID)
 	}
+}
+
+// pushLine sends a follow-up push via LINE. A failed image send is logged but not
+// treated as a hard failure (the text portion, if any, already went out).
+func (s *Service) pushLine(p *PendingPush) error {
+	account, err := s.lineService.GetByIDWithSecret(p.LineAccountID)
+	if err != nil {
+		return fmt.Errorf("get LINE account: %w", err)
+	}
+	client := line.NewClient(account.AccessToken)
+
+	if p.MessageText != "" {
+		if err := client.PushMessage(p.CustomerID, p.MessageText); err != nil {
+			return err
+		}
+	}
+	if p.ImageURL != "" {
+		if err := client.PushImageMessage(p.CustomerID, p.ImageURL); err != nil {
+			log.Printf("[FollowUp] Failed to push LINE image to %s: %v", p.CustomerID, err)
+		}
+	}
+	return nil
+}
+
+// pushWhatsapp sends a follow-up push via the WhatsApp Business API.
+func (s *Service) pushWhatsapp(p *PendingPush) error {
+	if s.whatsappRepo == nil {
+		return fmt.Errorf("whatsapp not configured")
+	}
+	account, err := s.whatsappRepo.GetByIDWithSecret(p.WhatsappAccountID)
+	if err != nil {
+		return fmt.Errorf("get WhatsApp account: %w", err)
+	}
+	client := whatsapp.NewClient(account.AccessToken, account.PhoneNumberID)
+
+	if p.MessageText != "" {
+		if _, err := client.SendTextMessage(p.CustomerID, p.MessageText); err != nil {
+			return err
+		}
+	}
+	if p.ImageURL != "" {
+		if _, err := client.SendImageMessage(p.CustomerID, p.ImageURL, ""); err != nil {
+			log.Printf("[FollowUp] Failed to push WhatsApp image to %s: %v", p.CustomerID, err)
+		}
+	}
+	return nil
+}
+
+// pushTelegram sends a follow-up push via Telegram (MTProto). Image sending isn't
+// implemented at the MTProto layer, so the image URL is sent as a text message.
+func (s *Service) pushTelegram(p *PendingPush) error {
+	if s.telegramRepo == nil || s.telegramManager == nil {
+		return fmt.Errorf("telegram not configured")
+	}
+	if !p.ChatID.Valid {
+		return fmt.Errorf("missing chat id for telegram conversation %s", p.ConversationID)
+	}
+	if _, err := s.telegramRepo.GetByID(p.TelegramAccountID); err != nil {
+		return fmt.Errorf("get Telegram account: %w", err)
+	}
+
+	if p.MessageText != "" {
+		if err := s.telegramManager.SendMessage(p.TelegramAccountID, p.ChatID.Int64, 0, p.MessageText); err != nil {
+			return err
+		}
+	}
+	if p.ImageURL != "" {
+		if err := s.telegramManager.SendMessage(p.TelegramAccountID, p.ChatID.Int64, 0, p.ImageURL); err != nil {
+			log.Printf("[FollowUp] Failed to push Telegram image to %s: %v", p.CustomerID, err)
+		}
+	}
+	return nil
 }

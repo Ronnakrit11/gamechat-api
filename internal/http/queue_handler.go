@@ -120,7 +120,7 @@ func ProcessIncomingMessage(ctx context.Context, msg *queue.IncomingMessage, lin
 					log.Printf("[FollowUp] Recovered panic for conversation %s: %v", conversation.ID, r)
 				}
 			}()
-			if err := followUpService.AutoEnroll(conversation.ID, msg.LineAccountID); err != nil {
+			if err := followUpService.AutoEnroll(conversation.ID, "line", msg.LineAccountID); err != nil {
 				log.Printf("[FollowUp] Auto-enroll skipped for conversation %s: %v", conversation.ID, err)
 			}
 		}()

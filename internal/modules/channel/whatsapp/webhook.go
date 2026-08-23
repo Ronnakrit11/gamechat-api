@@ -13,11 +13,29 @@ import (
 	"github.com/ronnakrit/chat-api/internal/storage"
 )
 
+// BotAutoReplyFunc is invoked after saving an incoming customer message, to run
+// keyword/AI auto-reply if enabled for the conversation.
+type BotAutoReplyFunc func(conversationID, tenantID, customerMessage string)
+
+// GreetingFlowFunc checks if the incoming message matches a greeting flow trigger.
+// accountID is the internal whatsapp_accounts.id. Returns true if the flow handled the message.
+type GreetingFlowFunc func(accountID, customerID, conversationID, messageText string) bool
+
+// GreetingSendFunc sends the greeting message for new conversations (cooldown checked internally).
+type GreetingSendFunc func(accountID, customerID, conversationID string) error
+
+// FollowUpAutoEnrollFunc enrolls a conversation into the default follow-up flow for the channel account.
+type FollowUpAutoEnrollFunc func(conversationID, channelType, accountID string)
+
 type WebhookHandler struct {
-	repo        *Repository
-	hub         *realtime.Hub
-	r2          *storage.R2Storage
-	verifyToken string
+	repo               *Repository
+	hub                *realtime.Hub
+	r2                 *storage.R2Storage
+	verifyToken        string
+	botAutoReply       BotAutoReplyFunc
+	greetingFlow       GreetingFlowFunc
+	greetingSend       GreetingSendFunc
+	followUpAutoEnroll FollowUpAutoEnrollFunc
 }
 
 func NewWebhookHandler(repo *Repository, hub *realtime.Hub, r2 *storage.R2Storage, verifyToken string) *WebhookHandler {
@@ -27,6 +45,19 @@ func NewWebhookHandler(repo *Repository, hub *realtime.Hub, r2 *storage.R2Storag
 		r2:          r2,
 		verifyToken: verifyToken,
 	}
+}
+
+func (h *WebhookHandler) SetBotAutoReply(fn BotAutoReplyFunc) {
+	h.botAutoReply = fn
+}
+
+func (h *WebhookHandler) SetGreetingHooks(flowFn GreetingFlowFunc, sendFn GreetingSendFunc) {
+	h.greetingFlow = flowFn
+	h.greetingSend = sendFn
+}
+
+func (h *WebhookHandler) SetFollowUpAutoEnroll(fn FollowUpAutoEnrollFunc) {
+	h.followUpAutoEnroll = fn
 }
 
 // WhatsApp webhook payload structures
@@ -46,11 +77,11 @@ type Change struct {
 }
 
 type ChangeValue struct {
-	MessagingProduct string           `json:"messaging_product"`
-	Metadata         Metadata         `json:"metadata"`
-	Contacts         []Contact        `json:"contacts,omitempty"`
+	MessagingProduct string            `json:"messaging_product"`
+	Metadata         Metadata          `json:"metadata"`
+	Contacts         []Contact         `json:"contacts,omitempty"`
 	Messages         []IncomingMessage `json:"messages,omitempty"`
-	Statuses         []Status         `json:"statuses,omitempty"`
+	Statuses         []Status          `json:"statuses,omitempty"`
 }
 
 type Metadata struct {
@@ -190,7 +221,7 @@ func (h *WebhookHandler) handleMessage(c *fiber.Ctx) error {
 					if msg.Image.Caption != "" {
 						content = msg.Image.Caption
 					}
-					
+
 					// Download image from WhatsApp and upload to R2
 					if h.r2 != nil {
 						downloadedURL, err := h.downloadWhatsAppMedia(account.AccessToken, msg.Image.ID)
@@ -250,6 +281,31 @@ func (h *WebhookHandler) handleMessage(c *fiber.Ctx) error {
 				})
 
 				log.Printf("Processed WhatsApp message from %s: %s", msg.From, content)
+
+				// Greeting flow reply first — if matched, skip greeting + bot auto-reply
+				flowHandled := false
+				if h.greetingFlow != nil && content != "" && content != "[Image]" {
+					flowHandled = h.greetingFlow(account.ID, msg.From, conversationID, content)
+				}
+
+				// Greeting message for new conversations / past cooldown (checked internally)
+				if !flowHandled && h.greetingSend != nil {
+					go func() {
+						if err := h.greetingSend(account.ID, msg.From, conversationID); err != nil {
+							log.Printf("[Greeting] Failed to send WhatsApp greeting for conversation %s: %v", conversationID, err)
+						}
+					}()
+				}
+
+				// Bot auto-reply (keyword / AI)
+				if !flowHandled && h.botAutoReply != nil && content != "" && content != "[Image]" {
+					go h.botAutoReply(conversationID, account.TenantID, content)
+				}
+
+				// Auto-enroll into follow-up flow (if any active flow exists for this account)
+				if h.followUpAutoEnroll != nil {
+					go h.followUpAutoEnroll(conversationID, "whatsapp", account.ID)
+				}
 			}
 		}
 	}

@@ -10,6 +10,8 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/aisettings"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/facebook"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/line"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/telegram"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/whatsapp"
 	"github.com/ronnakrit/chat-api/internal/modules/inbox"
 	"github.com/ronnakrit/chat-api/internal/modules/knowledge"
 	"github.com/ronnakrit/chat-api/internal/modules/message"
@@ -24,6 +26,8 @@ type BotAutoReplyDeps struct {
 	AISettingsService *aisettings.Service
 	LineService       *line.Service
 	FacebookService   *facebook.Service
+	WhatsappService   *whatsapp.Service
+	TelegramService   *telegram.Service
 	MessageRepo       *message.Repository
 	Hub               *realtime.Hub
 }
@@ -59,6 +63,12 @@ func NewBotAutoReplyFunc(deps *BotAutoReplyDeps) func(conversationID, tenantID, 
 		case "facebook":
 			channelType = "facebook"
 			channelID = conv.FacebookPageID
+		case "whatsapp":
+			channelType = "whatsapp"
+			channelID = conv.WhatsAppAccountID
+		case "telegram":
+			channelType = "telegram"
+			channelID = conv.TelegramAccountID
 		}
 
 		keywordMatched := false
@@ -78,6 +88,10 @@ func NewBotAutoReplyFunc(deps *BotAutoReplyDeps) func(conversationID, tenantID, 
 					sendLineBotReply(deps, conversationID, tenantID, matched.AnswerText, matched.AnswerImageURL)
 				case "facebook":
 					sendFacebookBotReply(deps, conversationID, tenantID, matched.AnswerText, matched.AnswerImageURL)
+				case "whatsapp":
+					sendWhatsappBotReply(deps, conversationID, tenantID, matched.AnswerText, matched.AnswerImageURL)
+				case "telegram":
+					sendTelegramBotReply(deps, conversationID, tenantID, matched.AnswerText, matched.AnswerImageURL)
 				}
 			}
 		}
@@ -100,6 +114,10 @@ func NewBotAutoReplyFunc(deps *BotAutoReplyDeps) func(conversationID, tenantID, 
 				sendLineBotReply(deps, conversationID, tenantID, reply, "")
 			case "facebook":
 				sendFacebookBotReply(deps, conversationID, tenantID, reply, "")
+			case "whatsapp":
+				sendWhatsappBotReply(deps, conversationID, tenantID, reply, "")
+			case "telegram":
+				sendTelegramBotReply(deps, conversationID, tenantID, reply, "")
 			}
 		}
 	}
@@ -130,6 +148,78 @@ func sendLineBotReply(deps *BotAutoReplyDeps, conversationID, tenantID, text, im
 					"message":        imgMsg,
 				},
 			})
+		}
+	}
+}
+
+func sendWhatsappBotReply(deps *BotAutoReplyDeps, conversationID, tenantID, text, imageURL string) {
+	// whatsapp.Service.SendMessage/SendImageMessage already persist the message
+	// to the DB internally, so we don't save it again here.
+	if text != "" {
+		msg, sendErr := deps.WhatsappService.SendMessage(conversationID, text)
+		if sendErr != nil {
+			log.Printf("[Bot] WhatsApp send text failed: %v", sendErr)
+		} else {
+			deps.Hub.BroadcastToTenant(tenantID, realtime.Message{
+				Type: "new_message",
+				Payload: map[string]interface{}{
+					"conversationId": conversationID,
+					"message":        msg,
+				},
+			})
+		}
+	}
+	if imageURL != "" {
+		imgMsg, sendErr := deps.WhatsappService.SendImageMessage(conversationID, imageURL, "")
+		if sendErr != nil {
+			log.Printf("[Bot] WhatsApp send image failed: %v", sendErr)
+		} else {
+			deps.Hub.BroadcastToTenant(tenantID, realtime.Message{
+				Type: "new_message",
+				Payload: map[string]interface{}{
+					"conversationId": conversationID,
+					"message":        imgMsg,
+				},
+			})
+		}
+	}
+}
+
+func sendTelegramBotReply(deps *BotAutoReplyDeps, conversationID, tenantID, text, imageURL string) {
+	if text != "" {
+		if sendErr := deps.TelegramService.SendMessageByConversation(conversationID, text); sendErr != nil {
+			log.Printf("[Bot] Telegram send text failed: %v", sendErr)
+		} else {
+			botMsg, dbErr := deps.MessageRepo.CreateBotMessage(uuid.New().String(), conversationID, text, time.Now())
+			if dbErr != nil {
+				log.Printf("[Bot] Failed to save bot message: %v", dbErr)
+			} else {
+				deps.Hub.BroadcastToTenant(tenantID, realtime.Message{
+					Type: "new_message",
+					Payload: map[string]interface{}{
+						"conversationId": conversationID,
+						"message":        botMsg,
+					},
+				})
+			}
+		}
+	}
+	if imageURL != "" {
+		if sendErr := deps.TelegramService.SendPhotoByConversation(conversationID, imageURL, ""); sendErr != nil {
+			log.Printf("[Bot] Telegram send image failed: %v", sendErr)
+		} else {
+			imgMsg, dbErr := deps.MessageRepo.CreateBotImageMessage(uuid.New().String(), conversationID, "[Image]", imageURL, time.Now())
+			if dbErr != nil {
+				log.Printf("[Bot] Failed to save bot image message: %v", dbErr)
+			} else {
+				deps.Hub.BroadcastToTenant(tenantID, realtime.Message{
+					Type: "new_message",
+					Payload: map[string]interface{}{
+						"conversationId": conversationID,
+						"message":        imgMsg,
+					},
+				})
+			}
 		}
 	}
 }
