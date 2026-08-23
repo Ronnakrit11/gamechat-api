@@ -240,7 +240,10 @@ type FacebookPageData struct {
 type FacebookPagesResponse struct {
 	Data   []FacebookPageData `json:"data"`
 	Paging *struct {
-		Next string `json:"next"`
+		Next    string `json:"next"`
+		Cursors *struct {
+			After string `json:"after"`
+		} `json:"cursors"`
 	} `json:"paging"`
 }
 
@@ -320,13 +323,20 @@ func (h *Handler) OAuthCallback(c *fiber.Ctx) error {
 		userAccessToken = longLived
 	}
 
-	// /me/accounts paginates (typically ~7-25 pages per batch). A user who
-	// manages many Business Portfolio pages can easily have the Instagram-linked
-	// page fall outside the first batch, so follow paging.next until exhausted
-	// instead of only looking at page 1.
+	// /me/accounts paginates (this API doesn't always include a "next" URL,
+	// only cursors), and a user who manages many Business Portfolio pages can
+	// easily have the Instagram-linked page fall outside the first batch. Ask
+	// for up to 100 at once and, if that's still not everything, keep paging
+	// via the "after" cursor until a batch comes back short of the limit.
+	const pageBatchLimit = 100
 	var allPages []FacebookPageData
-	pagesURL := fmt.Sprintf("%s/me/accounts?fields=id,name,access_token,instagram_business_account&limit=100&access_token=%s", GraphAPIURL, userAccessToken)
-	for pagesURL != "" {
+	afterCursor := ""
+	for {
+		pagesURL := fmt.Sprintf("%s/me/accounts?fields=id,name,access_token,instagram_business_account&limit=%d&access_token=%s", GraphAPIURL, pageBatchLimit, userAccessToken)
+		if afterCursor != "" {
+			pagesURL += "&after=" + url.QueryEscape(afterCursor)
+		}
+
 		pagesResp, err := http.Get(pagesURL)
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -347,10 +357,10 @@ func (h *Handler) OAuthCallback(c *fiber.Ctx) error {
 
 		allPages = append(allPages, pages.Data...)
 
-		pagesURL = ""
-		if pages.Paging != nil {
-			pagesURL = pages.Paging.Next
+		if len(pages.Data) < pageBatchLimit || pages.Paging == nil || pages.Paging.Cursors == nil || pages.Paging.Cursors.After == "" {
+			break
 		}
+		afterCursor = pages.Paging.Cursors.After
 	}
 
 	var connectedAccounts []*InstagramAccount
