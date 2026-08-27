@@ -65,8 +65,29 @@ func isFacebookEligible(lastCustomerMessageAt *time.Time) bool {
 	return time.Since(*lastCustomerMessageAt) < facebookMessagingWindow
 }
 
+// isAllTag reports whether a broadcast request targets every customer instead
+// of one specific tag. The frontend sends the "all" sentinel for this.
+func isAllTag(tagID string) bool {
+	return tagID == "" || tagID == "all"
+}
+
+// normalizedTagID converts the "all" sentinel to "" so callers persisting a
+// history row never write the literal string "all" into the tag_id UUID column.
+func normalizedTagID(tagID string) string {
+	if isAllTag(tagID) {
+		return ""
+	}
+	return tagID
+}
+
 func (s *Service) BroadcastByTag(tenantID string, req *BroadcastRequest) (*BroadcastResult, error) {
-	users, err := s.tagService.GetLineUserIDsByTag(req.TagID, tenantID)
+	var users []tag.BroadcastTarget
+	var err error
+	if isAllTag(req.TagID) {
+		users, err = s.tagService.GetLineUserIDsAll(tenantID)
+	} else {
+		users, err = s.tagService.GetLineUserIDsByTag(req.TagID, tenantID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +195,7 @@ func (s *Service) BroadcastByTag(tenantID string, req *BroadcastRequest) (*Broad
 		ChannelType:   "line",
 		ChannelID:     req.LineAccountID,
 		ChannelName:   lineAccount.Name,
-		TagID:         req.TagID,
+		TagID:         normalizedTagID(req.TagID),
 		Message:       req.Message,
 		MessageType:   req.MessageType,
 		FlexJSON:      req.FlexJSON,
@@ -306,7 +327,13 @@ func (s *Service) getQuotasForAccounts(accounts []*line.LineAccount) ([]*LineAcc
 // before sending. For Facebook it flags each conversation as eligible/ineligible
 // based on the 24-hour messaging window; other channels have no such window.
 func (s *Service) GetAudience(tenantID, tagID, channelType, channelID string) ([]*AudienceMember, error) {
-	targets, err := s.tagService.GetBroadcastTargetsByTag(tagID, tenantID, channelType)
+	var targets []tag.ChannelBroadcastTarget
+	var err error
+	if isAllTag(tagID) {
+		targets, err = s.tagService.GetBroadcastTargetsAll(tenantID, channelType)
+	} else {
+		targets, err = s.tagService.GetBroadcastTargetsByTag(tagID, tenantID, channelType)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -364,7 +391,13 @@ func (s *Service) resolveChannelName(channelType, channelID string) string {
 // Facebook recipients outside the 24-hour messaging window are skipped and
 // counted separately rather than treated as failures.
 func (s *Service) BroadcastByChannel(tenantID string, req *BroadcastRequest) (*BroadcastResult, error) {
-	targets, err := s.tagService.GetBroadcastTargetsByTag(req.TagID, tenantID, req.ChannelType)
+	var targets []tag.ChannelBroadcastTarget
+	var err error
+	if isAllTag(req.TagID) {
+		targets, err = s.tagService.GetBroadcastTargetsAll(tenantID, req.ChannelType)
+	} else {
+		targets, err = s.tagService.GetBroadcastTargetsByTag(req.TagID, tenantID, req.ChannelType)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -447,7 +480,7 @@ func (s *Service) BroadcastByChannel(tenantID string, req *BroadcastRequest) (*B
 		ChannelType:  req.ChannelType,
 		ChannelID:    req.ChannelID,
 		ChannelName:  s.resolveChannelName(req.ChannelType, req.ChannelID),
-		TagID:        req.TagID,
+		TagID:        normalizedTagID(req.TagID),
 		Message:      req.Message,
 		MessageType:  "text",
 		ImageURL:     req.ImageURL,

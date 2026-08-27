@@ -189,6 +189,33 @@ func (r *Repository) GetLineUserIDsByTag(tagID, tenantID string) ([]BroadcastTar
 	return users, nil
 }
 
+// GetLineUserIDsAll returns every LINE conversation for a tenant, regardless of
+// tag — used for the "send to everyone" broadcast option.
+func (r *Repository) GetLineUserIDsAll(tenantID string) ([]BroadcastTarget, error) {
+	query := `
+		SELECT c.id, c.customer_id, c.line_account_id
+		FROM conversations c
+		WHERE c.tenant_id = $1 AND c.platform = 'line' AND c.line_account_id IS NOT NULL
+	`
+
+	rows, err := r.db.DB.Query(query, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var users []BroadcastTarget
+	for rows.Next() {
+		var user BroadcastTarget
+		if err := rows.Scan(&user.ConversationID, &user.LineUserID, &user.LineAccountID); err != nil {
+			return nil, err
+		}
+		users = append(users, user)
+	}
+
+	return users, nil
+}
+
 // ChannelBroadcastTarget is a platform-agnostic broadcast recipient, used for
 // facebook/whatsapp/telegram broadcasts (LINE keeps its own GetLineUserIDsByTag).
 type ChannelBroadcastTarget struct {
@@ -233,6 +260,39 @@ func (r *Repository) GetBroadcastTargetsByTag(tagID, tenantID, platform string) 
 	`, accountCol, accountCol)
 
 	rows, err := r.db.DB.Query(query, tagID, tenantID, platform)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var targets []ChannelBroadcastTarget
+	for rows.Next() {
+		var t ChannelBroadcastTarget
+		if err := rows.Scan(&t.ConversationID, &t.CustomerID, &t.CustomerName, &t.AccountID, &t.LastCustomerMessageAt); err != nil {
+			return nil, err
+		}
+		targets = append(targets, t)
+	}
+
+	return targets, nil
+}
+
+// GetBroadcastTargetsAll returns every facebook/whatsapp/telegram conversation for
+// a tenant, regardless of tag — used for the "send to everyone" broadcast option.
+func (r *Repository) GetBroadcastTargetsAll(tenantID, platform string) ([]ChannelBroadcastTarget, error) {
+	accountCol, err := channelAccountColumn(platform)
+	if err != nil {
+		return nil, err
+	}
+
+	query := fmt.Sprintf(`
+		SELECT c.id, c.customer_id, COALESCE(NULLIF(c.custom_name, ''), c.customer_name, ''), %s,
+		       (SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id = c.id AND m.sender = 'customer')
+		FROM conversations c
+		WHERE c.tenant_id = $1 AND c.platform = $2 AND %s IS NOT NULL
+	`, accountCol, accountCol)
+
+	rows, err := r.db.DB.Query(query, tenantID, platform)
 	if err != nil {
 		return nil, err
 	}

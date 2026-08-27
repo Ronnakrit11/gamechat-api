@@ -691,6 +691,12 @@ UPDATE broadcast_history bh SET channel_name = la.name FROM line_accounts la WHE
 CREATE INDEX IF NOT EXISTS idx_broadcast_history_channel ON broadcast_history(channel_type, channel_id);
 `,
 		},
+		{
+			name: "allow broadcast_history.tag_id to be null (send-to-everyone broadcasts)",
+			query: `
+ALTER TABLE broadcast_history ALTER COLUMN tag_id DROP NOT NULL;
+`,
+		},
 	}
 
 	for _, m := range queries {

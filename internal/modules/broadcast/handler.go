@@ -22,10 +22,6 @@ func (h *Handler) Broadcast(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request body"})
 	}
 
-	if req.TagID == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Tag ID is required"})
-	}
-
 	isLine := req.ChannelType == "" || req.ChannelType == "line"
 
 	if isLine && req.LineAccountID == "" {
@@ -68,8 +64,8 @@ func (h *Handler) GetAudience(c *fiber.Ctx) error {
 	channelType := c.Query("channelType")
 	channelID := c.Query("channelId")
 
-	if tagID == "" || channelType == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "tagId and channelType are required"})
+	if channelType == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "channelType is required"})
 	}
 
 	members, err := h.service.GetAudience(tenantID, tagID, channelType, channelID)

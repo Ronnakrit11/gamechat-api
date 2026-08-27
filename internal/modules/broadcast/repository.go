@@ -19,13 +19,17 @@ func (r *Repository) Create(h *BroadcastHistory) error {
 	if h.LineAccountID != "" {
 		lineAccountID = h.LineAccountID
 	}
+	var tagID interface{}
+	if h.TagID != "" {
+		tagID = h.TagID
+	}
 
 	query := `
 		INSERT INTO broadcast_history (id, tenant_id, line_account_id, channel_type, channel_id, channel_name, tag_id, message, message_type, flex_json, image_url, total_users, success_count, failed_count, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 	`
 	_, err := r.db.DB.Exec(query,
-		h.ID, h.TenantID, lineAccountID, h.ChannelType, h.ChannelID, h.ChannelName, h.TagID, h.Message, h.MessageType, h.FlexJSON, h.ImageURL,
+		h.ID, h.TenantID, lineAccountID, h.ChannelType, h.ChannelID, h.ChannelName, tagID, h.Message, h.MessageType, h.FlexJSON, h.ImageURL,
 		h.TotalUsers, h.SuccessCount, h.FailedCount, h.CreatedAt,
 	)
 	return err
@@ -36,7 +40,9 @@ func (r *Repository) ListByTenant(tenantID string, limit, offset int) ([]*Broadc
 		SELECT
 			bh.id, bh.tenant_id, COALESCE(bh.line_account_id::text, ''), COALESCE(la.name, ''),
 			bh.channel_type, COALESCE(bh.channel_id::text, ''), COALESCE(bh.channel_name, ''),
-			bh.tag_id, COALESCE(t.name, 'Deleted'), COALESCE(t.color, '#888888'),
+			COALESCE(bh.tag_id::text, ''),
+			CASE WHEN bh.tag_id IS NULL THEN 'ทุกคน' ELSE COALESCE(t.name, 'Deleted') END,
+			CASE WHEN bh.tag_id IS NULL THEN '#6b7280' ELSE COALESCE(t.color, '#888888') END,
 			COALESCE(bh.message, ''), COALESCE(bh.message_type, 'text'), COALESCE(bh.flex_json, ''), COALESCE(bh.image_url, ''),
 			bh.total_users, bh.success_count, bh.failed_count, bh.created_at
 		FROM broadcast_history bh
@@ -75,7 +81,9 @@ func (r *Repository) ListByLineAccount(tenantID, lineAccountID string, limit, of
 		SELECT
 			bh.id, bh.tenant_id, COALESCE(bh.line_account_id::text, ''), COALESCE(la.name, ''),
 			bh.channel_type, COALESCE(bh.channel_id::text, ''), COALESCE(bh.channel_name, ''),
-			bh.tag_id, COALESCE(t.name, 'Deleted'), COALESCE(t.color, '#888888'),
+			COALESCE(bh.tag_id::text, ''),
+			CASE WHEN bh.tag_id IS NULL THEN 'ทุกคน' ELSE COALESCE(t.name, 'Deleted') END,
+			CASE WHEN bh.tag_id IS NULL THEN '#6b7280' ELSE COALESCE(t.color, '#888888') END,
 			COALESCE(bh.message, ''), COALESCE(bh.message_type, 'text'), COALESCE(bh.flex_json, ''), COALESCE(bh.image_url, ''),
 			bh.total_users, bh.success_count, bh.failed_count, bh.created_at
 		FROM broadcast_history bh
@@ -115,7 +123,9 @@ func (r *Repository) ListByChannel(tenantID, channelType, channelID string, limi
 		SELECT
 			bh.id, bh.tenant_id, COALESCE(bh.line_account_id::text, ''), COALESCE(la.name, ''),
 			bh.channel_type, COALESCE(bh.channel_id::text, ''), COALESCE(bh.channel_name, ''),
-			bh.tag_id, COALESCE(t.name, 'Deleted'), COALESCE(t.color, '#888888'),
+			COALESCE(bh.tag_id::text, ''),
+			CASE WHEN bh.tag_id IS NULL THEN 'ทุกคน' ELSE COALESCE(t.name, 'Deleted') END,
+			CASE WHEN bh.tag_id IS NULL THEN '#6b7280' ELSE COALESCE(t.color, '#888888') END,
 			COALESCE(bh.message, ''), COALESCE(bh.message_type, 'text'), COALESCE(bh.flex_json, ''), COALESCE(bh.image_url, ''),
 			bh.total_users, bh.success_count, bh.failed_count, bh.created_at
 		FROM broadcast_history bh

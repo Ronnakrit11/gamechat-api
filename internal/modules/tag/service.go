@@ -66,6 +66,14 @@ func (s *Service) GetLineUserIDsByTag(tagID, tenantID string) ([]BroadcastTarget
 	return s.repo.GetLineUserIDsByTag(tagID, tenantID)
 }
 
+func (s *Service) GetLineUserIDsAll(tenantID string) ([]BroadcastTarget, error) {
+	return s.repo.GetLineUserIDsAll(tenantID)
+}
+
 func (s *Service) GetBroadcastTargetsByTag(tagID, tenantID, platform string) ([]ChannelBroadcastTarget, error) {
 	return s.repo.GetBroadcastTargetsByTag(tagID, tenantID, platform)
+}
+
+func (s *Service) GetBroadcastTargetsAll(tenantID, platform string) ([]ChannelBroadcastTarget, error) {
+	return s.repo.GetBroadcastTargetsAll(tenantID, platform)
 }
