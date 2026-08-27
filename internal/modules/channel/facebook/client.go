@@ -250,6 +250,104 @@ func (c *Client) SendImageMessage(recipientID, imageURL string) (*SendMessageRes
 	return &result, nil
 }
 
+type templateButton struct {
+	Type  string `json:"type"`
+	URL   string `json:"url"`
+	Title string `json:"title"`
+}
+
+type templateElement struct {
+	Title    string           `json:"title"`
+	Subtitle string           `json:"subtitle,omitempty"`
+	ImageURL string           `json:"image_url,omitempty"`
+	Buttons  []templateButton `json:"buttons,omitempty"`
+}
+
+type SendGenericTemplateRequest struct {
+	Recipient struct {
+		ID string `json:"id"`
+	} `json:"recipient"`
+	Message struct {
+		Attachment struct {
+			Type    string `json:"type"`
+			Payload struct {
+				TemplateType string            `json:"template_type"`
+				Elements     []templateElement `json:"elements"`
+			} `json:"payload"`
+		} `json:"attachment"`
+	} `json:"message"`
+	MessagingType string `json:"messaging_type"`
+}
+
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
+}
+
+// SendGenericTemplate sends a Messenger "generic template" card: an image with
+// a title, an optional subtitle, and an optional web-link button. Used for
+// broadcast "pretty card" messages.
+func (c *Client) SendGenericTemplate(recipientID, imageURL, title, subtitle, buttonText, buttonURL string) (*SendMessageResponse, error) {
+	url := fmt.Sprintf("%s/me/messages?access_token=%s", GraphAPIURL, c.PageAccessToken)
+
+	reqBody := SendGenericTemplateRequest{
+		MessagingType: "RESPONSE",
+	}
+	reqBody.Recipient.ID = recipientID
+	reqBody.Message.Attachment.Type = "template"
+	reqBody.Message.Attachment.Payload.TemplateType = "generic"
+
+	element := templateElement{
+		Title:    truncateRunes(title, 80),
+		Subtitle: truncateRunes(subtitle, 80),
+		ImageURL: imageURL,
+	}
+	if buttonText != "" && buttonURL != "" {
+		element.Buttons = []templateButton{
+			{Type: "web_url", URL: buttonURL, Title: truncateRunes(buttonText, 20)},
+		}
+	}
+	reqBody.Message.Attachment.Payload.Elements = []templateElement{element}
+
+	jsonBody, err := json.Marshal(reqBody)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal request: %w", err)
+	}
+
+	req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonBody))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response: %w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		var errResp ErrorResponse
+		json.Unmarshal(body, &errResp)
+		return nil, fmt.Errorf("facebook API error: %s (code: %d)", errResp.Error.Message, errResp.Error.Code)
+	}
+
+	var result SendMessageResponse
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	return &result, nil
+}
+
 func (c *Client) GetUserProfile(userID string) (*UserProfile, error) {
 	// First try direct user profile API
 	url := fmt.Sprintf("%s/%s?fields=id,first_name,last_name,name,profile_pic&access_token=%s", GraphAPIURL, userID, c.PageAccessToken)

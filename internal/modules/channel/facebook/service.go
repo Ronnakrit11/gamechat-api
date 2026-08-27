@@ -130,6 +130,32 @@ func (s *Service) SendImageMessage(conversationID, imageURL, caption string) err
 	return nil
 }
 
+// SendTemplateMessage sends a Messenger generic template "card": image + title +
+// optional subtitle + optional web-link button. Used for broadcast "pretty card" messages.
+func (s *Service) SendTemplateMessage(conversationID, imageURL, title, subtitle, buttonText, buttonURL string) error {
+	conv, err := s.repo.GetConversationByID(conversationID)
+	if err != nil {
+		return fmt.Errorf("failed to get conversation: %w", err)
+	}
+
+	if conv.FacebookPageID == "" {
+		return fmt.Errorf("conversation is not from Facebook Messenger")
+	}
+
+	page, err := s.repo.GetByIDWithToken(conv.FacebookPageID)
+	if err != nil {
+		return fmt.Errorf("failed to get facebook page: %w", err)
+	}
+
+	client := NewClient(page.PageAccessToken, page.PageID)
+	_, err = client.SendGenericTemplate(conv.CustomerID, imageURL, title, subtitle, buttonText, buttonURL)
+	if err != nil {
+		return fmt.Errorf("failed to send template message: %w", err)
+	}
+
+	return nil
+}
+
 func (s *Service) GetOrCreateConversation(facebookPageID, customerID, customerName, tenantID string) (*Conversation, error) {
 	return s.repo.GetOrCreateConversation(facebookPageID, customerID, customerName, tenantID)
 }

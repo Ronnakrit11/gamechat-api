@@ -14,8 +14,15 @@ type BroadcastRequest struct {
 
 	Message     string `json:"message"`
 	ImageURL    string `json:"imageUrl,omitempty"`
-	MessageType string `json:"messageType,omitempty"` // "text" or "flex" (flex is LINE-only)
+	MessageType string `json:"messageType,omitempty"` // "text", "flex" (LINE-only), or "template" (Facebook-only)
 	FlexJSON    string `json:"flexJson,omitempty"`    // JSON string for flex message
+
+	// Template fields, used when MessageType is "template" (Facebook generic
+	// template card: image + title + optional subtitle + optional button).
+	TemplateTitle      string `json:"templateTitle,omitempty"`
+	TemplateSubtitle   string `json:"templateSubtitle,omitempty"`
+	TemplateButtonText string `json:"templateButtonText,omitempty"`
+	TemplateButtonURL  string `json:"templateButtonUrl,omitempty"`
 }
 
 type BroadcastResult struct {

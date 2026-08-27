@@ -423,7 +423,9 @@ func (s *Service) BroadcastByChannel(tenantID string, req *BroadcastRequest) (*B
 		var sendErr error
 		switch req.ChannelType {
 		case "facebook":
-			if req.ImageURL != "" {
+			if req.MessageType == "template" {
+				sendErr = s.facebookService.SendTemplateMessage(t.ConversationID, req.ImageURL, req.TemplateTitle, req.TemplateSubtitle, req.TemplateButtonText, req.TemplateButtonURL)
+			} else if req.ImageURL != "" {
 				sendErr = s.facebookService.SendImageMessage(t.ConversationID, req.ImageURL, req.Message)
 			} else {
 				sendErr = s.facebookService.SendMessage(t.ConversationID, req.Message)
@@ -452,10 +454,17 @@ func (s *Service) BroadcastByChannel(tenantID string, req *BroadcastRequest) (*B
 
 		result.SuccessCount++
 
+		msgContent := req.Message
+		if req.MessageType == "template" {
+			msgContent = req.TemplateTitle
+			if req.TemplateSubtitle != "" {
+				msgContent += "\n" + req.TemplateSubtitle
+			}
+		}
 		msg := &message.Message{
 			ID:             uuid.New().String(),
 			ConversationID: t.ConversationID,
-			Content:        req.Message,
+			Content:        msgContent,
 			ImageURL:       req.ImageURL,
 			Sender:         "agent",
 			Status:         "sent",
@@ -474,6 +483,15 @@ func (s *Service) BroadcastByChannel(tenantID string, req *BroadcastRequest) (*B
 		}
 	}
 
+	historyMessage := req.Message
+	historyMessageType := req.MessageType
+	if historyMessageType == "" {
+		historyMessageType = "text"
+	}
+	if historyMessageType == "template" {
+		historyMessage = req.TemplateTitle
+	}
+
 	history := &BroadcastHistory{
 		ID:           uuid.New().String(),
 		TenantID:     tenantID,
@@ -481,8 +499,8 @@ func (s *Service) BroadcastByChannel(tenantID string, req *BroadcastRequest) (*B
 		ChannelID:    req.ChannelID,
 		ChannelName:  s.resolveChannelName(req.ChannelType, req.ChannelID),
 		TagID:        normalizedTagID(req.TagID),
-		Message:      req.Message,
-		MessageType:  "text",
+		Message:      historyMessage,
+		MessageType:  historyMessageType,
 		ImageURL:     req.ImageURL,
 		TotalUsers:   result.TotalUsers,
 		SuccessCount: result.SuccessCount,

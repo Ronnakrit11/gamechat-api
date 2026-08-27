@@ -33,12 +33,23 @@ func (h *Handler) Broadcast(c *fiber.Ctx) error {
 	if !isLine && req.MessageType == "flex" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Flex message is only supported for LINE"})
 	}
+	if req.MessageType == "template" && req.ChannelType != "facebook" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Template card message is only supported for Facebook"})
+	}
 
-	if req.MessageType == "flex" {
+	switch req.MessageType {
+	case "flex":
 		if req.FlexJSON == "" {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Flex JSON is required for flex message type"})
 		}
-	} else {
+	case "template":
+		if req.TemplateTitle == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Template title is required"})
+		}
+		if req.TemplateButtonURL != "" && req.TemplateButtonText == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Button text is required when a button URL is set"})
+		}
+	default:
 		if req.Message == "" && req.ImageURL == "" {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Message or image URL is required"})
 		}
