@@ -3,6 +3,7 @@ package facebook
 import (
 	"time"
 
+	"github.com/ronnakrit/chat-api/internal/modules/botdefaults"
 	"github.com/ronnakrit/chat-api/internal/storage"
 )
 
@@ -243,13 +244,15 @@ func (r *Repository) GetOrCreateConversation(facebookPageID, customerID, custome
 	)
 
 	if err != nil {
+		botEnabled, aiEnabled := botdefaults.Lookup(r.db, tenantID, "facebook", facebookPageID)
+
 		insertQuery := `
-			INSERT INTO conversations (id, tenant_id, facebook_page_id, customer_id, customer_name, platform, status, last_message, last_message_at)
-			VALUES (gen_random_uuid(), $1, $2, $3, $4, 'facebook', 'open', '', NOW())
+			INSERT INTO conversations (id, tenant_id, facebook_page_id, customer_id, customer_name, platform, status, last_message, last_message_at, bot_enabled, ai_auto_reply_enabled)
+			VALUES (gen_random_uuid(), $1, $2, $3, $4, 'facebook', 'open', '', NOW(), $5, $6)
 			RETURNING id, tenant_id, facebook_page_id, customer_id, customer_name, platform, status, last_message, last_message_at, created_at, updated_at
 		`
 
-		err = r.db.DB.QueryRow(insertQuery, tenantID, facebookPageID, customerID, customerName).Scan(
+		err = r.db.DB.QueryRow(insertQuery, tenantID, facebookPageID, customerID, customerName, botEnabled, aiEnabled).Scan(
 			&conv.ID,
 			&conv.TenantID,
 			&conv.FacebookPageID,
@@ -301,13 +304,15 @@ func (r *Repository) GetOrCreateConversationWithAvatar(facebookPageID, customerI
 
 	if err != nil {
 		// Create new conversation with avatar
+		botEnabled, aiEnabled := botdefaults.Lookup(r.db, tenantID, "facebook", facebookPageID)
+
 		insertQuery := `
-			INSERT INTO conversations (id, tenant_id, facebook_page_id, customer_id, customer_name, customer_avatar, platform, status, last_message, last_message_at)
-			VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, 'facebook', 'open', '', NOW())
+			INSERT INTO conversations (id, tenant_id, facebook_page_id, customer_id, customer_name, customer_avatar, platform, status, last_message, last_message_at, bot_enabled, ai_auto_reply_enabled)
+			VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, 'facebook', 'open', '', NOW(), $6, $7)
 			RETURNING id, tenant_id, facebook_page_id, customer_id, customer_name, platform, status, last_message, last_message_at, created_at, updated_at
 		`
 
-		err = r.db.DB.QueryRow(insertQuery, tenantID, facebookPageID, customerID, customerName, customerAvatar).Scan(
+		err = r.db.DB.QueryRow(insertQuery, tenantID, facebookPageID, customerID, customerName, customerAvatar, botEnabled, aiEnabled).Scan(
 			&conv.ID,
 			&conv.TenantID,
 			&conv.FacebookPageID,

@@ -662,6 +662,23 @@ ALTER TABLE admins ADD COLUMN IF NOT EXISTS work_shift_id UUID REFERENCES work_s
 CREATE INDEX IF NOT EXISTS idx_admins_work_shift ON admins(work_shift_id);
 `,
 		},
+		{
+			name: "bot_defaults table",
+			query: `
+CREATE TABLE IF NOT EXISTS bot_defaults (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id     UUID NOT NULL,
+    channel_type  VARCHAR(50) NOT NULL,
+    channel_id    UUID NOT NULL,
+    bot_enabled   BOOLEAN NOT NULL DEFAULT FALSE,
+    ai_enabled    BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(tenant_id, channel_type, channel_id)
+);
+CREATE INDEX IF NOT EXISTS idx_bot_defaults_tenant ON bot_defaults(tenant_id);
+`,
+		},
 	}
 
 	for _, m := range queries {

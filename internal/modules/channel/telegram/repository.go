@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ronnakrit/chat-api/internal/modules/botdefaults"
 	"github.com/ronnakrit/chat-api/internal/storage"
 )
 
@@ -228,13 +229,15 @@ func (r *Repository) GetOrCreateConversation(telegramAccountID string, chatID in
 		UpdatedAt:         time.Now(),
 	}
 
+	botEnabled, aiEnabled := botdefaults.Lookup(r.db, tenantID, "telegram", telegramAccountID)
+
 	insertQuery := `
-		INSERT INTO conversations (id, tenant_id, telegram_account_id, customer_id, customer_name, customer_avatar, chat_id, platform, unread_count, status, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, 'telegram', $8, $9, $10, $11)
+		INSERT INTO conversations (id, tenant_id, telegram_account_id, customer_id, customer_name, customer_avatar, chat_id, platform, unread_count, status, bot_enabled, ai_auto_reply_enabled, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'telegram', $8, $9, $10, $11, $12, $13)
 	`
 	_, err = r.db.DB.Exec(insertQuery,
 		conv.ID, conv.TenantID, conv.TelegramAccountID, conv.CustomerID, conv.CustomerName,
-		conv.CustomerAvatar, conv.ChatID, conv.UnreadCount, conv.Status, conv.CreatedAt, conv.UpdatedAt,
+		conv.CustomerAvatar, conv.ChatID, conv.UnreadCount, conv.Status, botEnabled, aiEnabled, conv.CreatedAt, conv.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ronnakrit/chat-api/internal/modules/botdefaults"
 	"github.com/ronnakrit/chat-api/internal/storage"
 )
 
@@ -421,15 +422,17 @@ func (r *Repository) UpdateConversationLastMessage(conversationID, content strin
 }
 
 func (r *Repository) CreateConversationWithAvatar(conv *Conversation) error {
+	botEnabled, aiEnabled := botdefaults.Lookup(r.db, conv.TenantID, "line", conv.LineAccountID)
+
 	query := `
-		INSERT INTO conversations (id, tenant_id, line_account_id, customer_id, customer_name, customer_avatar, status, unread_count, is_group, group_id, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		INSERT INTO conversations (id, tenant_id, line_account_id, customer_id, customer_name, customer_avatar, status, unread_count, is_group, group_id, bot_enabled, ai_auto_reply_enabled, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 	`
 
 	_, err := r.db.DB.Exec(query,
 		conv.ID, conv.TenantID, conv.LineAccountID, conv.CustomerID,
 		conv.CustomerName, conv.CustomerAvatar, conv.Status, conv.UnreadCount,
-		conv.IsGroup, conv.GroupID, conv.CreatedAt, conv.UpdatedAt,
+		conv.IsGroup, conv.GroupID, botEnabled, aiEnabled, conv.CreatedAt, conv.UpdatedAt,
 	)
 	return err
 }

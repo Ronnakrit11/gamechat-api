@@ -3,6 +3,7 @@ package waha
 import (
 	"time"
 
+	"github.com/ronnakrit/chat-api/internal/modules/botdefaults"
 	"github.com/ronnakrit/chat-api/internal/storage"
 )
 
@@ -193,13 +194,15 @@ func (r *Repository) GetOrCreateConversation(wahaAccountID, customerID, customer
 	)
 
 	if err != nil {
+		botEnabled, aiEnabled := botdefaults.Lookup(r.db, tenantID, "whatsapp", wahaAccountID)
+
 		insertQuery := `
-			INSERT INTO conversations (id, tenant_id, waha_account_id, customer_id, customer_name, platform, status, last_message, last_message_at)
-			VALUES (gen_random_uuid(), $1, $2, $3, $4, 'whatsapp', 'open', '', NOW())
+			INSERT INTO conversations (id, tenant_id, waha_account_id, customer_id, customer_name, platform, status, last_message, last_message_at, bot_enabled, ai_auto_reply_enabled)
+			VALUES (gen_random_uuid(), $1, $2, $3, $4, 'whatsapp', 'open', '', NOW(), $5, $6)
 			RETURNING id, tenant_id, waha_account_id, customer_id, customer_name, platform, status, last_message, last_message_at, created_at, updated_at
 		`
 
-		err = r.db.DB.QueryRow(insertQuery, tenantID, wahaAccountID, customerID, customerName).Scan(
+		err = r.db.DB.QueryRow(insertQuery, tenantID, wahaAccountID, customerID, customerName, botEnabled, aiEnabled).Scan(
 			&conv.ID,
 			&conv.TenantID,
 			&conv.WAHAAccountID,

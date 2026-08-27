@@ -21,6 +21,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/aisettings"
 	"github.com/ronnakrit/chat-api/internal/modules/auth"
 	"github.com/ronnakrit/chat-api/internal/modules/booking"
+	"github.com/ronnakrit/chat-api/internal/modules/botdefaults"
 	"github.com/ronnakrit/chat-api/internal/modules/broadcast"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/facebook"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/instagram"
@@ -475,6 +476,15 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 
 	// AI toggle per conversation
 	inboxGroup.Put("/:id/ai-bot", aiSettingsHandler.ToggleAI)
+
+	// Bot/AI defaults applied to brand-new conversations, per connected channel account
+	botDefaultsRepo := botdefaults.NewRepository(db)
+	botDefaultsService := botdefaults.NewService(botDefaultsRepo)
+	botDefaultsHandler := botdefaults.NewHandler(botDefaultsService)
+
+	botDefaultsGroup := api.Group("/bot-defaults", middleware.Protected(cfg.JWTSecret))
+	botDefaultsGroup.Get("/", botDefaultsHandler.List)
+	botDefaultsGroup.Put("/:channelType/:channelId", botDefaultsHandler.Upsert)
 
 	// Bot auto-reply function for all platforms (keyword first → AI fallback)
 	botAutoReplyFn := NewBotAutoReplyFunc(&BotAutoReplyDeps{

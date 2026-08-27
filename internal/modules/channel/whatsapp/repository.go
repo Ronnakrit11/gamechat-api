@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ronnakrit/chat-api/internal/modules/botdefaults"
 	"github.com/ronnakrit/chat-api/internal/storage"
 )
 
@@ -240,11 +241,12 @@ func (r *Repository) GetOrCreateConversation(tenantID, customerID, customerName,
 
 	// Create new conversation
 	conversationID = generateUUID()
+	botEnabled, aiEnabled := botdefaults.Lookup(r.db, tenantID, "whatsapp", whatsappAccountID)
 	insertQuery := `
-		INSERT INTO conversations (id, tenant_id, customer_id, customer_name, whatsapp_account_id, status, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, 'open', NOW(), NOW())
+		INSERT INTO conversations (id, tenant_id, customer_id, customer_name, whatsapp_account_id, status, bot_enabled, ai_auto_reply_enabled, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, 'open', $6, $7, NOW(), NOW())
 	`
-	_, err = r.db.DB.Exec(insertQuery, conversationID, tenantID, customerID, customerName, whatsappAccountID)
+	_, err = r.db.DB.Exec(insertQuery, conversationID, tenantID, customerID, customerName, whatsappAccountID, botEnabled, aiEnabled)
 	if err != nil {
 		return "", err
 	}
