@@ -62,3 +62,32 @@ func (h *Handler) Upsert(c *fiber.Ctx) error {
 
 	return c.JSON(item)
 }
+
+// ApplyToExisting overwrites bot_enabled/ai_auto_reply_enabled on every conversation
+// already belonging to this channel account with the currently saved default —
+// otherwise a default only affects conversations created after it was saved.
+func (h *Handler) ApplyToExisting(c *fiber.Ctx) error {
+	tenantID := c.Locals("tenantId").(string)
+	channelType := c.Params("channelType")
+	channelID := c.Params("channelId")
+
+	saved, err := h.service.GetByChannel(tenantID, channelType, channelID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "No saved default found for this channel — please save it first",
+		})
+	}
+
+	count, err := h.service.ApplyToExisting(tenantID, channelType, channelID, saved.BotEnabled, saved.AIEnabled)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to apply default to existing conversations",
+		})
+	}
+
+	return c.JSON(fiber.Map{
+		"updatedCount": count,
+		"botEnabled":   saved.BotEnabled,
+		"aiEnabled":    saved.AIEnabled,
+	})
+}

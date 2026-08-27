@@ -485,6 +485,7 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	botDefaultsGroup := api.Group("/bot-defaults", middleware.Protected(cfg.JWTSecret))
 	botDefaultsGroup.Get("/", botDefaultsHandler.List)
 	botDefaultsGroup.Put("/:channelType/:channelId", botDefaultsHandler.Upsert)
+	botDefaultsGroup.Post("/:channelType/:channelId/apply", botDefaultsHandler.ApplyToExisting)
 
 	// Bot auto-reply function for all platforms (keyword first → AI fallback)
 	botAutoReplyFn := NewBotAutoReplyFunc(&BotAutoReplyDeps{

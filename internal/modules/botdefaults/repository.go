@@ -2,6 +2,7 @@ package botdefaults
 
 import (
 	"database/sql"
+	"fmt"
 	"log"
 	"time"
 
@@ -57,6 +58,19 @@ func (r *Repository) List(tenantID string) ([]*BotDefault, error) {
 	return items, nil
 }
 
+func (r *Repository) GetByChannel(tenantID, channelType, channelID string) (*BotDefault, error) {
+	item := &BotDefault{}
+	err := r.db.DB.QueryRow(
+		`SELECT id, tenant_id, channel_type, channel_id, bot_enabled, ai_enabled, created_at, updated_at
+		 FROM bot_defaults WHERE tenant_id = $1 AND channel_type = $2 AND channel_id = $3`,
+		tenantID, channelType, channelID,
+	).Scan(&item.ID, &item.TenantID, &item.ChannelType, &item.ChannelID, &item.BotEnabled, &item.AIEnabled, &item.CreatedAt, &item.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
 func (r *Repository) Upsert(item *BotDefault) error {
 	now := time.Now()
 	query := `
@@ -70,6 +84,38 @@ func (r *Repository) Upsert(item *BotDefault) error {
 		item.TenantID, item.ChannelType, item.ChannelID,
 		item.BotEnabled, item.AIEnabled, now,
 	).Scan(&item.ID, &item.CreatedAt, &item.UpdatedAt)
+}
+
+// ApplyToExisting overwrites bot_enabled/ai_auto_reply_enabled on every conversation
+// already belonging to a channel account, so a default saved after those
+// conversations existed can be applied retroactively rather than only affecting
+// conversations created from then on. Returns the number of rows updated.
+func (r *Repository) ApplyToExisting(tenantID, channelType, channelID string, botEnabled, aiEnabled bool) (int64, error) {
+	var accountCond string
+	switch channelType {
+	case "line":
+		accountCond = "c.line_account_id = $4"
+	case "facebook":
+		accountCond = "c.facebook_page_id = $4"
+	case "whatsapp":
+		accountCond = "(c.whatsapp_account_id = $4 OR c.waha_account_id = $4)"
+	case "telegram":
+		accountCond = "c.telegram_account_id = $4"
+	default:
+		return 0, fmt.Errorf("unsupported channel type: %s", channelType)
+	}
+
+	query := fmt.Sprintf(`
+		UPDATE conversations c
+		SET bot_enabled = $1, ai_auto_reply_enabled = $2, updated_at = NOW()
+		WHERE c.tenant_id = $3 AND %s
+	`, accountCond)
+
+	result, err := r.db.DB.Exec(query, botEnabled, aiEnabled, tenantID, channelID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 // Lookup returns the configured default bot/AI toggle state for a channel
