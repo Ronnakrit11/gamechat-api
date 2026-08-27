@@ -679,6 +679,18 @@ CREATE TABLE IF NOT EXISTS bot_defaults (
 CREATE INDEX IF NOT EXISTS idx_bot_defaults_tenant ON bot_defaults(tenant_id);
 `,
 		},
+		{
+			name: "alter broadcast_history for multi-channel broadcast (facebook, whatsapp, telegram)",
+			query: `
+ALTER TABLE broadcast_history ALTER COLUMN line_account_id DROP NOT NULL;
+ALTER TABLE broadcast_history ADD COLUMN IF NOT EXISTS channel_type VARCHAR(50) NOT NULL DEFAULT 'line';
+ALTER TABLE broadcast_history ADD COLUMN IF NOT EXISTS channel_id UUID;
+ALTER TABLE broadcast_history ADD COLUMN IF NOT EXISTS channel_name VARCHAR(255);
+UPDATE broadcast_history bh SET channel_id = bh.line_account_id WHERE bh.channel_id IS NULL;
+UPDATE broadcast_history bh SET channel_name = la.name FROM line_accounts la WHERE bh.channel_name IS NULL AND la.id = bh.line_account_id;
+CREATE INDEX IF NOT EXISTS idx_broadcast_history_channel ON broadcast_history(channel_type, channel_id);
+`,
+		},
 	}
 
 	for _, m := range queries {

@@ -65,3 +65,7 @@ func (s *Service) RemoveTagFromConversation(conversationID, tagID string) error 
 func (s *Service) GetLineUserIDsByTag(tagID, tenantID string) ([]BroadcastTarget, error) {
 	return s.repo.GetLineUserIDsByTag(tagID, tenantID)
 }
+
+func (s *Service) GetBroadcastTargetsByTag(tagID, tenantID, platform string) ([]ChannelBroadcastTarget, error) {
+	return s.repo.GetBroadcastTargetsByTag(tagID, tenantID, platform)
+}

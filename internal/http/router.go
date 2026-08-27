@@ -527,13 +527,14 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 
 	// Broadcast routes
 	broadcastRepo := broadcast.NewRepository(db)
-	broadcastService := broadcast.NewService(broadcastRepo, tagService, lineService, messageRepo, hub)
+	broadcastService := broadcast.NewService(broadcastRepo, tagService, lineService, facebookService, whatsappService, wahaService, telegramService, messageRepo, hub)
 	broadcastHandler := broadcast.NewHandler(broadcastService)
 
 	broadcastGroup := api.Group("/broadcast", middleware.Protected(cfg.JWTSecret))
 	broadcastGroup.Post("/", broadcastHandler.Broadcast)
 	broadcastGroup.Get("/history", broadcastHandler.ListHistory)
 	broadcastGroup.Get("/quotas", broadcastHandler.GetQuotas)
+	broadcastGroup.Get("/audience", broadcastHandler.GetAudience)
 
 	// Package routes
 	pkgRepo := pkg.NewRepository(db)

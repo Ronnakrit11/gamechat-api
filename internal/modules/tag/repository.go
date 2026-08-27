@@ -1,6 +1,9 @@
 package tag
 
 import (
+	"fmt"
+	"time"
+
 	"github.com/ronnakrit/chat-api/internal/storage"
 )
 
@@ -184,4 +187,65 @@ func (r *Repository) GetLineUserIDsByTag(tagID, tenantID string) ([]BroadcastTar
 	}
 
 	return users, nil
+}
+
+// ChannelBroadcastTarget is a platform-agnostic broadcast recipient, used for
+// facebook/whatsapp/telegram broadcasts (LINE keeps its own GetLineUserIDsByTag).
+type ChannelBroadcastTarget struct {
+	ConversationID        string
+	CustomerID            string
+	CustomerName          string
+	AccountID             string
+	LastCustomerMessageAt *time.Time
+}
+
+// channelAccountColumn returns the conversations column that identifies the
+// connected account for a given platform. whatsapp is backed by either the
+// native Meta table or WAHA, so either column counts.
+func channelAccountColumn(platform string) (string, error) {
+	switch platform {
+	case "facebook":
+		return "c.facebook_page_id", nil
+	case "whatsapp":
+		return "COALESCE(c.whatsapp_account_id, c.waha_account_id)", nil
+	case "telegram":
+		return "c.telegram_account_id", nil
+	default:
+		return "", fmt.Errorf("unsupported broadcast platform: %s", platform)
+	}
+}
+
+// GetBroadcastTargetsByTag returns tagged conversations for facebook/whatsapp/telegram,
+// including the customer's last inbound message time so callers can enforce
+// platform messaging-window policies (e.g. Facebook's 24-hour window).
+func (r *Repository) GetBroadcastTargetsByTag(tagID, tenantID, platform string) ([]ChannelBroadcastTarget, error) {
+	accountCol, err := channelAccountColumn(platform)
+	if err != nil {
+		return nil, err
+	}
+
+	query := fmt.Sprintf(`
+		SELECT c.id, c.customer_id, COALESCE(NULLIF(c.custom_name, ''), c.customer_name, ''), %s,
+		       (SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id = c.id AND m.sender = 'customer')
+		FROM conversations c
+		JOIN conversation_tags ct ON c.id = ct.conversation_id
+		WHERE ct.tag_id = $1 AND c.tenant_id = $2 AND c.platform = $3 AND %s IS NOT NULL
+	`, accountCol, accountCol)
+
+	rows, err := r.db.DB.Query(query, tagID, tenantID, platform)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var targets []ChannelBroadcastTarget
+	for rows.Next() {
+		var t ChannelBroadcastTarget
+		if err := rows.Scan(&t.ConversationID, &t.CustomerID, &t.CustomerName, &t.AccountID, &t.LastCustomerMessageAt); err != nil {
+			return nil, err
+		}
+		targets = append(targets, t)
+	}
+
+	return targets, nil
 }

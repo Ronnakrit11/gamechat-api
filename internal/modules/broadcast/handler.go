@@ -26,8 +26,16 @@ func (h *Handler) Broadcast(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Tag ID is required"})
 	}
 
-	if req.LineAccountID == "" {
+	isLine := req.ChannelType == "" || req.ChannelType == "line"
+
+	if isLine && req.LineAccountID == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "LINE Account ID is required"})
+	}
+	if !isLine && req.ChannelID == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Channel ID is required"})
+	}
+	if !isLine && req.MessageType == "flex" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Flex message is only supported for LINE"})
 	}
 
 	if req.MessageType == "flex" {
@@ -40,7 +48,13 @@ func (h *Handler) Broadcast(c *fiber.Ctx) error {
 		}
 	}
 
-	result, err := h.service.BroadcastByTag(tenantID, &req)
+	var result *BroadcastResult
+	var err error
+	if isLine {
+		result, err = h.service.BroadcastByTag(tenantID, &req)
+	} else {
+		result, err = h.service.BroadcastByChannel(tenantID, &req)
+	}
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 	}
@@ -48,9 +62,33 @@ func (h *Handler) Broadcast(c *fiber.Ctx) error {
 	return c.JSON(result)
 }
 
+func (h *Handler) GetAudience(c *fiber.Ctx) error {
+	tenantID := c.Locals("tenantId").(string)
+	tagID := c.Query("tagId")
+	channelType := c.Query("channelType")
+	channelID := c.Query("channelId")
+
+	if tagID == "" || channelType == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "tagId and channelType are required"})
+	}
+
+	members, err := h.service.GetAudience(tenantID, tagID, channelType, channelID)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	if members == nil {
+		members = []*AudienceMember{}
+	}
+
+	return c.JSON(fiber.Map{"members": members})
+}
+
 func (h *Handler) ListHistory(c *fiber.Ctx) error {
 	tenantID := c.Locals("tenantId").(string)
 	lineAccountID := c.Query("lineAccountId")
+	channelType := c.Query("channelType")
+	channelID := c.Query("channelId")
 
 	limit, _ := strconv.Atoi(c.Query("limit", "20"))
 	offset, _ := strconv.Atoi(c.Query("offset", "0"))
@@ -59,7 +97,9 @@ func (h *Handler) ListHistory(c *fiber.Ctx) error {
 	var total int
 	var err error
 
-	if lineAccountID != "" {
+	if channelType != "" && channelID != "" {
+		histories, total, err = h.service.ListHistoryByChannel(tenantID, channelType, channelID, limit, offset)
+	} else if lineAccountID != "" {
 		histories, total, err = h.service.ListHistoryByLineAccount(tenantID, lineAccountID, limit, offset)
 	} else {
 		histories, total, err = h.service.ListHistory(tenantID, limit, offset)
