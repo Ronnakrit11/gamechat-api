@@ -207,10 +207,13 @@ func (h *WebhookHandler) Handle(c *fiber.Ctx) error {
 				h.hub.BroadcastToTenant(page.TenantID, realtime.Message{
 					Type: "conversation_update",
 					Payload: map[string]interface{}{
-						"id":            conv.ID,
-						"lastMessage":   messageText,
-						"lastMessageAt": now,
-						"customerName":  customerName,
+						"id":             conv.ID,
+						"lastMessage":    messageText,
+						"lastMessageAt":  now,
+						"customerName":   customerName,
+						"customerId":     senderID,
+						"platform":       "facebook",
+						"facebookPageId": page.ID,
 					},
 				})
 
@@ -279,10 +282,13 @@ func (h *WebhookHandler) Handle(c *fiber.Ctx) error {
 					h.hub.BroadcastToTenant(page.TenantID, realtime.Message{
 						Type: "conversation_update",
 						Payload: map[string]interface{}{
-							"id":            conv.ID,
-							"lastMessage":   postbackText,
-							"lastMessageAt": now,
-							"customerName":  customerName,
+							"id":             conv.ID,
+							"lastMessage":    postbackText,
+							"lastMessageAt":  now,
+							"customerName":   customerName,
+							"customerId":     senderID,
+							"platform":       "facebook",
+							"facebookPageId": page.ID,
 						},
 					})
 				}
