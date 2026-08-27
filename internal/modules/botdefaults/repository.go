@@ -11,14 +11,14 @@ import (
 // BotDefault holds the default bot/AI toggle state applied to new
 // conversations created for a specific connected channel account.
 type BotDefault struct {
-	ID         string    `json:"id"`
-	TenantID   string    `json:"tenantId"`
-	ChannelType string   `json:"channelType"`
-	ChannelID  string    `json:"channelId"`
-	BotEnabled bool      `json:"botEnabled"`
-	AIEnabled  bool      `json:"aiEnabled"`
-	CreatedAt  time.Time `json:"createdAt"`
-	UpdatedAt  time.Time `json:"updatedAt"`
+	ID          string    `json:"id"`
+	TenantID    string    `json:"tenantId"`
+	ChannelType string    `json:"channelType"`
+	ChannelID   string    `json:"channelId"`
+	BotEnabled  bool      `json:"botEnabled"`
+	AIEnabled   bool      `json:"aiEnabled"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
 type Repository struct {
