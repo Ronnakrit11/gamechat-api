@@ -10,6 +10,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+var validRoles = map[string]bool{"admin": true, "super_admin": true, "manager": true, "doctor": true}
+
 type Service struct {
 	repo           *Repository
 	jwtSecret      string
@@ -27,11 +29,10 @@ func (s *Service) SetTelegramNotifyService(telegramNotify *telegramnotify.Servic
 	s.telegramNotify = telegramNotify
 }
 
-func (s *Service) Create(tenantID, email, password, name, role string, workShiftID *string) (*Admin, error) {
+func (s *Service) Create(tenantID, email, password, name, role string, workShiftID *string, allowedMenus []string) (*Admin, error) {
 	// Validate role
-	validRoles := map[string]bool{"admin": true, "manager": true}
 	if role != "" && !validRoles[role] {
-		return nil, errors.New("invalid role, must be 'admin' or 'manager'")
+		return nil, errors.New("invalid role, must be 'admin', 'super_admin', 'manager' or 'doctor'")
 	}
 
 	// Check if admin with same email exists in tenant
@@ -47,13 +48,14 @@ func (s *Service) Create(tenantID, email, password, name, role string, workShift
 	}
 
 	admin := &Admin{
-		TenantID:    tenantID,
-		Email:       email,
-		Password:    string(hashedPassword),
-		Name:        name,
-		Role:        role,
-		Status:      "active",
-		WorkShiftID: workShiftID,
+		TenantID:     tenantID,
+		Email:        email,
+		Password:     string(hashedPassword),
+		Name:         name,
+		Role:         role,
+		Status:       "active",
+		WorkShiftID:  workShiftID,
+		AllowedMenus: allowedMenus,
 	}
 
 	if err := s.repo.Create(admin); err != nil {
@@ -72,7 +74,7 @@ func (s *Service) GetByID(id string) (*Admin, error) {
 	return s.repo.GetByID(id)
 }
 
-func (s *Service) Update(id, email, name, role, status string, workShiftID *string) (*Admin, error) {
+func (s *Service) Update(id, email, name, role, status string, workShiftID *string, allowedMenus []string) (*Admin, error) {
 	admin, err := s.repo.GetByID(id)
 	if err != nil {
 		return nil, errors.New("admin not found")
@@ -91,6 +93,7 @@ func (s *Service) Update(id, email, name, role, status string, workShiftID *stri
 	admin.Role = role
 	admin.Status = status
 	admin.WorkShiftID = workShiftID
+	admin.AllowedMenus = allowedMenus
 
 	if err := s.repo.Update(admin); err != nil {
 		return nil, errors.New("failed to update admin")
@@ -184,14 +187,15 @@ func (s *Service) VerifyOTP(adminID, otpCode string) (*Admin, string, error) {
 
 func (s *Service) generateToken(admin *Admin) (string, error) {
 	claims := jwt.MapClaims{
-		"sub":       admin.ID,
-		"email":     admin.Email,
-		"name":      admin.Name,
-		"tenant_id": admin.TenantID,
-		"role":      admin.Role,
-		"type":      "admin",
-		"exp":       time.Now().Add(time.Hour * 24 * 7).Unix(),
-		"iat":       time.Now().Unix(),
+		"sub":           admin.ID,
+		"email":         admin.Email,
+		"name":          admin.Name,
+		"tenant_id":     admin.TenantID,
+		"role":          admin.Role,
+		"type":          "admin",
+		"allowed_menus": admin.AllowedMenus,
+		"exp":           time.Now().Add(time.Hour * 24 * 7).Unix(),
+		"iat":           time.Now().Unix(),
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)

@@ -663,6 +663,12 @@ CREATE INDEX IF NOT EXISTS idx_admins_work_shift ON admins(work_shift_id);
 `,
 		},
 		{
+			name: "admins.allowed_menus",
+			query: `
+ALTER TABLE admins ADD COLUMN IF NOT EXISTS allowed_menus TEXT[];
+`,
+		},
+		{
 			name: "bot_defaults table",
 			query: `
 CREATE TABLE IF NOT EXISTS bot_defaults (

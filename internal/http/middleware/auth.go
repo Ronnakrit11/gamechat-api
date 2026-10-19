@@ -67,6 +67,26 @@ func Protected(jwtSecret string) fiber.Handler {
 			c.Locals("role", "owner")
 		}
 
+		// Sub-admins granted a menu list by the owner may only reach the APIs
+		// behind those menus. A missing/null claim means "not configured" (legacy).
+		if c.Locals("userType") == "admin" {
+			if raw, ok := claims["allowed_menus"].([]interface{}); ok {
+				allowed := make([]string, 0, len(raw))
+				for _, v := range raw {
+					if m, ok := v.(string); ok {
+						allowed = append(allowed, m)
+					}
+				}
+				c.Locals("allowedMenus", allowed)
+				if !menuAccessAllowed(c.Path(), allowed) {
+					return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+						"error":   true,
+						"message": "You do not have permission to access this menu",
+					})
+				}
+			}
+		}
+
 		// Set admin name if available
 		if adminName, ok := claims["name"].(string); ok {
 			c.Locals("adminName", adminName)

@@ -13,19 +13,21 @@ func NewHandler(service *Service) *Handler {
 }
 
 type CreateRequest struct {
-	Email       string  `json:"email"`
-	Password    string  `json:"password"`
-	Name        string  `json:"name"`
-	Role        string  `json:"role"`
-	WorkShiftID *string `json:"workShiftId"`
+	Email        string   `json:"email"`
+	Password     string   `json:"password"`
+	Name         string   `json:"name"`
+	Role         string   `json:"role"`
+	WorkShiftID  *string  `json:"workShiftId"`
+	AllowedMenus []string `json:"allowedMenus"`
 }
 
 type UpdateRequest struct {
-	Email       string  `json:"email"`
-	Name        string  `json:"name"`
-	Role        string  `json:"role"`
-	Status      string  `json:"status"`
-	WorkShiftID *string `json:"workShiftId"`
+	Email        string   `json:"email"`
+	Name         string   `json:"name"`
+	Role         string   `json:"role"`
+	Status       string   `json:"status"`
+	WorkShiftID  *string  `json:"workShiftId"`
+	AllowedMenus []string `json:"allowedMenus"`
 }
 
 type UpdatePasswordRequest struct {
@@ -62,7 +64,7 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 		req.Role = "admin"
 	}
 
-	admin, err := h.service.Create(tenantID, req.Email, req.Password, req.Name, req.Role, req.WorkShiftID)
+	admin, err := h.service.Create(tenantID, req.Email, req.Password, req.Name, req.Role, req.WorkShiftID, req.AllowedMenus)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": err.Error(),
@@ -112,7 +114,7 @@ func (h *Handler) Update(c *fiber.Ctx) error {
 		})
 	}
 
-	admin, err := h.service.Update(id, req.Email, req.Name, req.Role, req.Status, req.WorkShiftID)
+	admin, err := h.service.Update(id, req.Email, req.Name, req.Role, req.Status, req.WorkShiftID, req.AllowedMenus)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": err.Error(),
