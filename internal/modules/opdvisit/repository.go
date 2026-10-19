@@ -232,15 +232,22 @@ func (r *Repository) DeleteService(visitID, serviceItemID string) error {
 // services (booked as a pending payable to the doctor) and records what the
 // patient paid for those services as income in the ERP ledger.
 func (r *Repository) CompleteWithAutoDF(tenantID, visitID string, pay PaymentInfo) (float64, error) {
-	var totalDF, totalPrice float64
+	var serviceDF, totalPrice, manualDF float64
 	query := `SELECT COALESCE(SUM(doctor_fee), 0), COALESCE(SUM(price), 0) FROM opd_visit_services WHERE visit_id = $1`
-	if err := r.db.DB.QueryRow(query, visitID).Scan(&totalDF, &totalPrice); err != nil {
+	if err := r.db.DB.QueryRow(query, visitID).Scan(&serviceDF, &totalPrice); err != nil {
 		return 0, err
+	}
+	// A fee typed on the visit form ("ค่ามือ — override") wins over the services' total
+	r.db.DB.QueryRow(`SELECT COALESCE(doctor_fee, 0) FROM opd_visits WHERE id = $1 AND tenant_id = $2`, visitID, tenantID).Scan(&manualDF)
+
+	totalDF, auto := serviceDF, true
+	if manualDF > 0 {
+		totalDF, auto = manualDF, false
 	}
 
 	now := time.Now()
-	updateQ := `UPDATE opd_visits SET doctor_fee = $1, doctor_fee_auto = true, status = 'completed', updated_at = $2 WHERE id = $3 AND tenant_id = $4`
-	if _, err := r.db.DB.Exec(updateQ, totalDF, now, visitID, tenantID); err != nil {
+	updateQ := `UPDATE opd_visits SET doctor_fee = $1, doctor_fee_auto = $2, status = 'completed', updated_at = $3 WHERE id = $4 AND tenant_id = $5`
+	if _, err := r.db.DB.Exec(updateQ, totalDF, auto, now, visitID, tenantID); err != nil {
 		return 0, err
 	}
 
