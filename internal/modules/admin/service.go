@@ -29,10 +29,15 @@ func (s *Service) SetTelegramNotifyService(telegramNotify *telegramnotify.Servic
 	s.telegramNotify = telegramNotify
 }
 
-func (s *Service) Create(tenantID, email, password, name, role string, workShiftID *string, allowedMenus []string) (*Admin, error) {
+func (s *Service) Create(tenantID, email, password, name, role string, workShiftID *string, allowedMenus []string, doctorID *string) (*Admin, error) {
 	// Validate role
 	if role != "" && !validRoles[role] {
 		return nil, errors.New("invalid role, must be 'admin', 'super_admin', 'manager' or 'doctor'")
+	}
+
+	doctorID, err := s.resolveDoctor(tenantID, "", role, doctorID)
+	if err != nil {
+		return nil, err
 	}
 
 	// Check if admin with same email exists in tenant
@@ -56,6 +61,7 @@ func (s *Service) Create(tenantID, email, password, name, role string, workShift
 		Status:       "active",
 		WorkShiftID:  workShiftID,
 		AllowedMenus: allowedMenus,
+		DoctorID:     doctorID,
 	}
 
 	if err := s.repo.Create(admin); err != nil {
@@ -74,7 +80,7 @@ func (s *Service) GetByID(id string) (*Admin, error) {
 	return s.repo.GetByID(id)
 }
 
-func (s *Service) Update(id, email, name, role, status string, workShiftID *string, allowedMenus []string) (*Admin, error) {
+func (s *Service) Update(id, email, name, role, status string, workShiftID *string, allowedMenus []string, doctorID *string) (*Admin, error) {
 	admin, err := s.repo.GetByID(id)
 	if err != nil {
 		return nil, errors.New("admin not found")
@@ -88,18 +94,43 @@ func (s *Service) Update(id, email, name, role, status string, workShiftID *stri
 		}
 	}
 
+	doctorID, err = s.resolveDoctor(admin.TenantID, id, role, doctorID)
+	if err != nil {
+		return nil, err
+	}
+
 	admin.Email = email
 	admin.Name = name
 	admin.Role = role
 	admin.Status = status
 	admin.WorkShiftID = workShiftID
 	admin.AllowedMenus = allowedMenus
+	admin.DoctorID = doctorID
 
 	if err := s.repo.Update(admin); err != nil {
 		return nil, errors.New("failed to update admin")
 	}
 
 	return admin, nil
+}
+
+// resolveDoctor validates the doctor link: required (and unique) for role
+// "doctor", dropped for every other role.
+func (s *Service) resolveDoctor(tenantID, selfID, role string, doctorID *string) (*string, error) {
+	if role != "doctor" {
+		return nil, nil
+	}
+	if doctorID == nil || *doctorID == "" {
+		return nil, errors.New("doctor role must be linked to a doctor")
+	}
+	ok, taken, err := s.repo.DoctorLinkState(tenantID, *doctorID, selfID)
+	if err != nil || !ok {
+		return nil, errors.New("doctor not found")
+	}
+	if taken {
+		return nil, errors.New("this doctor is already linked to another account")
+	}
+	return doctorID, nil
 }
 
 func (s *Service) UpdatePassword(id, password string) error {
@@ -194,6 +225,7 @@ func (s *Service) generateToken(admin *Admin) (string, error) {
 		"role":          admin.Role,
 		"type":          "admin",
 		"allowed_menus": admin.AllowedMenus,
+		"doctor_id":     admin.DoctorID,
 		"exp":           time.Now().Add(time.Hour * 24 * 7).Unix(),
 		"iat":           time.Now().Unix(),
 	}

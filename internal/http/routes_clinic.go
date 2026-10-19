@@ -53,7 +53,28 @@ func setupClinicRoutes(ctx context.Context, api fiber.Router, inboxGroup fiber.R
 	patientService := patient.NewService(patientRepo)
 	patientHandler := patient.NewHandler(patientService)
 
-	patientGroup := api.Group("/patients", middleware.Protected(cfg.JWTSecret))
+	patientHandler.SetDoctorPatientIDs(func(tenantID, doctorID string) (map[string]bool, error) {
+		rows, err := db.DB.Query(`
+			SELECT patient_id::text FROM appointments WHERE tenant_id::text = $1 AND doctor_id::text = $2 AND patient_id IS NOT NULL
+			UNION
+			SELECT patient_id::text FROM opd_visits WHERE tenant_id::text = $1 AND doctor_id::text = $2`, tenantID, doctorID)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		ids := map[string]bool{}
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil {
+				ids[id] = true
+			}
+		}
+		return ids, nil
+	})
+
+	// DoctorScope also covers the nested routes under these prefixes
+	// (/patients/:id/alerts|timeline, /opd-visits/:id/labs|face-charts|photos)
+	patientGroup := api.Group("/patients", middleware.Protected(cfg.JWTSecret), middleware.DoctorScope(db))
 	patientGroup.Get("/", patientHandler.List)
 	patientGroup.Post("/", patientHandler.Create)
 	patientGroup.Get("/:id", patientHandler.Get)
@@ -130,7 +151,7 @@ func setupClinicRoutes(ctx context.Context, api fiber.Router, inboxGroup fiber.R
 	appointmentService.SetNotificationService(appointmentNotifySvc)
 	deps.GreetingService.SetAppointmentService(appointmentService)
 
-	appointmentGroup := api.Group("/appointments", middleware.Protected(cfg.JWTSecret))
+	appointmentGroup := api.Group("/appointments", middleware.Protected(cfg.JWTSecret), middleware.DoctorScope(db))
 	appointmentGroup.Get("/", appointmentHandler.List)
 	appointmentGroup.Post("/", appointmentHandler.Create)
 	appointmentGroup.Get("/today-stats", appointmentHandler.GetTodayStats)
@@ -215,7 +236,7 @@ func setupClinicRoutes(ctx context.Context, api fiber.Router, inboxGroup fiber.R
 	opdService := opdvisit.NewService(opdRepo)
 	opdHandler := opdvisit.NewHandler(opdService)
 
-	opdGroup := api.Group("/opd-visits", middleware.Protected(cfg.JWTSecret))
+	opdGroup := api.Group("/opd-visits", middleware.Protected(cfg.JWTSecret), middleware.DoctorScope(db))
 	opdGroup.Get("/", opdHandler.List)
 	opdGroup.Post("/", opdHandler.Create)
 	opdGroup.Get("/:id", opdHandler.Get)

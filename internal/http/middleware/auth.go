@@ -67,6 +67,13 @@ func Protected(jwtSecret string) fiber.Handler {
 			c.Locals("role", "owner")
 		}
 
+		// A doctor login is restricted to its linked doctor's own data (see DoctorScope)
+		if claims["type"] == "admin" && claims["role"] == "doctor" {
+			doctorID, _ := claims["doctor_id"].(string)
+			c.Locals("doctorScoped", true)
+			c.Locals("doctorId", doctorID)
+		}
+
 		// Sub-admins granted a menu list by the owner may only reach the APIs
 		// behind those menus. A missing/null claim means "not configured" (legacy).
 		if c.Locals("userType") == "admin" {

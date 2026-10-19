@@ -20,9 +20,12 @@ type Admin struct {
 	WorkShiftID *string `json:"workShiftId"`
 	// AllowedMenus lists sidebar URLs this admin may see after login.
 	// nil means "never configured" (legacy default menu).
-	AllowedMenus []string  `json:"allowedMenus"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
+	AllowedMenus []string `json:"allowedMenus"`
+	// DoctorID links a role "doctor" login to a row in doctors; that login then
+	// only sees that doctor's appointments, OPD visits and patients.
+	DoctorID  *string   `json:"doctorId"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 type Repository struct {
@@ -45,8 +48,8 @@ func (r *Repository) Create(admin *Admin) error {
 	}
 
 	query := `
-		INSERT INTO admins (id, tenant_id, email, password, name, role, status, work_shift_id, allowed_menus, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		INSERT INTO admins (id, tenant_id, email, password, name, role, status, work_shift_id, allowed_menus, doctor_id, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 	`
 	_, err := r.db.DB.Exec(query,
 		admin.ID,
@@ -58,6 +61,7 @@ func (r *Repository) Create(admin *Admin) error {
 		admin.Status,
 		admin.WorkShiftID,
 		menusParam(admin.AllowedMenus),
+		admin.DoctorID,
 		admin.CreatedAt,
 		admin.UpdatedAt,
 	)
@@ -66,7 +70,7 @@ func (r *Repository) Create(admin *Admin) error {
 
 func (r *Repository) GetByID(id string) (*Admin, error) {
 	query := `
-		SELECT id, tenant_id, email, password, name, role, status, work_shift_id, allowed_menus, created_at, updated_at
+		SELECT id, tenant_id, email, password, name, role, status, work_shift_id, allowed_menus, doctor_id, created_at, updated_at
 		FROM admins
 		WHERE id = $1
 	`
@@ -82,6 +86,7 @@ func (r *Repository) GetByID(id string) (*Admin, error) {
 		&admin.Status,
 		&admin.WorkShiftID,
 		&menus,
+		&admin.DoctorID,
 		&admin.CreatedAt,
 		&admin.UpdatedAt,
 	)
@@ -94,7 +99,7 @@ func (r *Repository) GetByID(id string) (*Admin, error) {
 
 func (r *Repository) GetByEmail(email string) (*Admin, error) {
 	query := `
-		SELECT id, tenant_id, email, password, name, role, status, work_shift_id, allowed_menus, created_at, updated_at
+		SELECT id, tenant_id, email, password, name, role, status, work_shift_id, allowed_menus, doctor_id, created_at, updated_at
 		FROM admins
 		WHERE email = $1 AND status = 'active'
 	`
@@ -110,6 +115,7 @@ func (r *Repository) GetByEmail(email string) (*Admin, error) {
 		&admin.Status,
 		&admin.WorkShiftID,
 		&menus,
+		&admin.DoctorID,
 		&admin.CreatedAt,
 		&admin.UpdatedAt,
 	)
@@ -122,7 +128,7 @@ func (r *Repository) GetByEmail(email string) (*Admin, error) {
 
 func (r *Repository) GetByTenantAndEmail(tenantID, email string) (*Admin, error) {
 	query := `
-		SELECT id, tenant_id, email, password, name, role, status, work_shift_id, allowed_menus, created_at, updated_at
+		SELECT id, tenant_id, email, password, name, role, status, work_shift_id, allowed_menus, doctor_id, created_at, updated_at
 		FROM admins
 		WHERE tenant_id = $1 AND email = $2
 	`
@@ -138,6 +144,7 @@ func (r *Repository) GetByTenantAndEmail(tenantID, email string) (*Admin, error)
 		&admin.Status,
 		&admin.WorkShiftID,
 		&menus,
+		&admin.DoctorID,
 		&admin.CreatedAt,
 		&admin.UpdatedAt,
 	)
@@ -150,7 +157,7 @@ func (r *Repository) GetByTenantAndEmail(tenantID, email string) (*Admin, error)
 
 func (r *Repository) List(tenantID string) ([]*Admin, error) {
 	query := `
-		SELECT id, tenant_id, email, name, role, status, work_shift_id, allowed_menus, created_at, updated_at
+		SELECT id, tenant_id, email, name, role, status, work_shift_id, allowed_menus, doctor_id, created_at, updated_at
 		FROM admins
 		WHERE tenant_id = $1
 		ORDER BY created_at DESC
@@ -174,6 +181,7 @@ func (r *Repository) List(tenantID string) ([]*Admin, error) {
 			&admin.Status,
 			&admin.WorkShiftID,
 			&menus,
+			&admin.DoctorID,
 			&admin.CreatedAt,
 			&admin.UpdatedAt,
 		)
@@ -190,7 +198,7 @@ func (r *Repository) Update(admin *Admin) error {
 	admin.UpdatedAt = time.Now()
 	query := `
 		UPDATE admins
-		SET email = $2, name = $3, role = $4, status = $5, work_shift_id = $6, allowed_menus = $7, updated_at = $8
+		SET email = $2, name = $3, role = $4, status = $5, work_shift_id = $6, allowed_menus = $7, doctor_id = $8, updated_at = $9
 		WHERE id = $1
 	`
 	_, err := r.db.DB.Exec(query,
@@ -201,6 +209,7 @@ func (r *Repository) Update(admin *Admin) error {
 		admin.Status,
 		admin.WorkShiftID,
 		menusParam(admin.AllowedMenus),
+		admin.DoctorID,
 		admin.UpdatedAt,
 	)
 	return err
@@ -318,3 +327,13 @@ func menusParam(menus []string) interface{} {
 
 // Ensure sql import is used
 var _ = sql.ErrNoRows
+
+// DoctorLinkState reports whether the doctor exists in the tenant and whether
+// another admin (other than selfID) is already linked to it.
+func (r *Repository) DoctorLinkState(tenantID, doctorID, selfID string) (exists bool, taken bool, err error) {
+	err = r.db.DB.QueryRow(`
+		SELECT EXISTS(SELECT 1 FROM doctors WHERE id::text = $2 AND tenant_id::text = $1),
+		       EXISTS(SELECT 1 FROM admins WHERE doctor_id::text = $2 AND id::text <> $3)`,
+		tenantID, doctorID, selfID).Scan(&exists, &taken)
+	return
+}

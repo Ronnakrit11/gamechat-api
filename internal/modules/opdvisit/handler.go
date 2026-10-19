@@ -82,6 +82,11 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 		Notes:          req.Notes,
 	}
 
+	// A doctor login always creates visits under its own doctor
+	if doctorID, scoped := middleware.ScopedDoctor(c); scoped {
+		v.DoctorID = doctorID
+	}
+
 	if v.VisitType == "" {
 		v.VisitType = "new"
 	}
@@ -117,10 +122,19 @@ func (h *Handler) List(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to fetch visits: " + err.Error()})
 	}
-	if visits == nil {
-		visits = []*OPDVisit{}
+	return c.JSON(scopeVisits(c, visits))
+}
+
+// scopeVisits keeps only the logged-in doctor's visits for doctor logins.
+func scopeVisits(c *fiber.Ctx, list []*OPDVisit) []*OPDVisit {
+	out := []*OPDVisit{}
+	doctorID, scoped := middleware.ScopedDoctor(c)
+	for _, v := range list {
+		if !scoped || (doctorID != "" && v.DoctorID == doctorID) {
+			out = append(out, v)
+		}
 	}
-	return c.JSON(visits)
+	return out
 }
 
 func (h *Handler) Update(c *fiber.Ctx) error {
@@ -137,7 +151,7 @@ func (h *Handler) Update(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": "Invalid request body"})
 	}
 
-	if req.DoctorID != "" {
+	if _, scoped := middleware.ScopedDoctor(c); req.DoctorID != "" && !scoped {
 		v.DoctorID = req.DoctorID
 	}
 	v.VisitType = req.VisitType
@@ -285,8 +299,5 @@ func (h *Handler) Timeline(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to fetch timeline: " + err.Error()})
 	}
-	if visits == nil {
-		visits = []*OPDVisit{}
-	}
-	return c.JSON(visits)
+	return c.JSON(scopeVisits(c, visits))
 }

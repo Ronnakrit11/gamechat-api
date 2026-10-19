@@ -705,6 +705,13 @@ ALTER TABLE payments ADD COLUMN IF NOT EXISTS slip_url TEXT NOT NULL DEFAULT '';
 `,
 		},
 		{
+			name: "admins.doctor_id (link doctor login to doctors)",
+			query: `
+ALTER TABLE admins ADD COLUMN IF NOT EXISTS doctor_id UUID REFERENCES doctors(id) ON DELETE SET NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_admins_doctor_unique ON admins(doctor_id) WHERE doctor_id IS NOT NULL;
+`,
+		},
+		{
 			name: "bot_defaults table",
 			query: `
 CREATE TABLE IF NOT EXISTS bot_defaults (

@@ -7,13 +7,20 @@ import (
 	"github.com/ronnakrit/chat-api/internal/http/middleware"
 )
 
+// DoctorPatientIDs returns the ids of patients a doctor has an appointment or OPD visit with.
+type DoctorPatientIDs func(tenantID, doctorID string) (map[string]bool, error)
+
 type Handler struct {
-	service *Service
+	doctorPatients DoctorPatientIDs
+	service        *Service
 }
 
 func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
+
+// SetDoctorPatientIDs enables per-doctor patient lists for doctor logins.
+func (h *Handler) SetDoctorPatientIDs(fn DoctorPatientIDs) { h.doctorPatients = fn }
 
 type CreatePatientRequest struct {
 	FirstName           string `json:"firstName"`
@@ -114,6 +121,24 @@ func (h *Handler) List(c *fiber.Ctx) error {
 
 	if patients == nil {
 		patients = []*Patient{}
+	}
+
+	// Doctor logins only see patients they have an appointment or visit with
+	if doctorID, scoped := middleware.ScopedDoctor(c); scoped {
+		allowed := map[string]bool{}
+		if doctorID != "" && h.doctorPatients != nil {
+			allowed, err = h.doctorPatients(tenantID, doctorID)
+			if err != nil {
+				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to fetch patients"})
+			}
+		}
+		own := []*Patient{}
+		for _, p := range patients {
+			if allowed[p.ID] {
+				own = append(own, p)
+			}
+		}
+		patients = own
 	}
 
 	return c.JSON(patients)

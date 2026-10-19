@@ -113,10 +113,7 @@ func (h *Handler) List(c *fiber.Ctx) error {
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to fetch appointments: " + err.Error()})
 		}
-		if appointments == nil {
-			appointments = []*Appointment{}
-		}
-		return c.JSON(appointments)
+		return c.JSON(scopeAppointments(c, appointments))
 	}
 
 	// Date range query (for calendar views)
@@ -125,10 +122,7 @@ func (h *Handler) List(c *fiber.Ctx) error {
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to fetch appointments: " + err.Error()})
 		}
-		if appointments == nil {
-			appointments = []*Appointment{}
-		}
-		return c.JSON(appointments)
+		return c.JSON(scopeAppointments(c, appointments))
 	}
 
 	if date == "" {
@@ -147,11 +141,20 @@ func (h *Handler) List(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to fetch appointments: " + err.Error()})
 	}
 
-	if appointments == nil {
-		appointments = []*Appointment{}
-	}
+	return c.JSON(scopeAppointments(c, appointments))
+}
 
-	return c.JSON(appointments)
+// scopeAppointments keeps only the logged-in doctor's appointments for doctor
+// logins; everyone else gets the full list. Never returns nil.
+func scopeAppointments(c *fiber.Ctx, list []*Appointment) []*Appointment {
+	out := []*Appointment{}
+	doctorID, scoped := middleware.ScopedDoctor(c)
+	for _, a := range list {
+		if !scoped || (doctorID != "" && a.DoctorID == doctorID) {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func (h *Handler) Get(c *fiber.Ctx) error {
