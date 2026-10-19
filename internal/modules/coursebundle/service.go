@@ -38,3 +38,7 @@ func (s *Service) ListUsageLogs(tenantID, purchaseID, doctorID string) ([]*Cours
 func (s *Service) GetDoctorFeeSummary(tenantID, doctorID, dateFrom, dateTo string) ([]*DoctorFeeSummary, error) {
 	return s.repo.GetDoctorFeeSummary(tenantID, doctorID, dateFrom, dateTo)
 }
+
+func (s *Service) PayDoctorFees(tenantID, doctorID, dateFrom, dateTo, paidBy string) (float64, error) {
+	return s.repo.PayDoctorFees(tenantID, doctorID, dateFrom, dateTo, paidBy)
+}

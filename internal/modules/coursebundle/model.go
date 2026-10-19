@@ -47,6 +47,9 @@ type CoursePurchase struct {
 	CreatedBy         string     `json:"createdBy"`
 	CreatedAt         time.Time  `json:"createdAt"`
 	UpdatedAt         time.Time  `json:"updatedAt"`
+	// Request-only: how the customer paid for this course (recorded to the ERP ledger).
+	PaymentMethod string `json:"paymentMethod,omitempty"`
+	BankAccountID string `json:"bankAccountId,omitempty"`
 }
 
 type CourseUsageLog struct {
@@ -61,6 +64,7 @@ type CourseUsageLog struct {
 	PatientID    string    `json:"patientId"`
 	PatientName  string    `json:"patientName,omitempty"`
 	DoctorFee    float64   `json:"doctorFee"`
+	FeeStatus    string    `json:"feeStatus"`
 	Notes        string    `json:"notes"`
 	UsedAt       time.Time `json:"usedAt"`
 	CreatedBy    string    `json:"createdBy"`
@@ -71,5 +75,7 @@ type DoctorFeeSummary struct {
 	DoctorID     string  `json:"doctorId"`
 	DoctorName   string  `json:"doctorName"`
 	TotalFee     float64 `json:"totalFee"`
+	PendingFee   float64 `json:"pendingFee"`
+	PaidFee      float64 `json:"paidFee"`
 	TotalSession int     `json:"totalSession"`
 }

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ronnakrit/chat-api/internal/modules/clinicledger"
 	"github.com/ronnakrit/chat-api/internal/storage"
 )
 
@@ -163,7 +164,26 @@ func (r *Repository) CreatePurchase(p *CoursePurchase) error {
 	query := `INSERT INTO course_purchases (id, tenant_id, bundle_id, patient_id, purchase_number, price_paid, total_sessions, used_sessions, remaining_sessions, status, purchased_at, expires_at, notes, created_by, created_at, updated_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`
 	_, err := r.db.DB.Exec(query, p.ID, p.TenantID, p.BundleID, p.PatientID, p.PurchaseNumber, p.PricePaid, p.TotalSessions, p.UsedSessions, p.RemainingSessions, p.Status, p.PurchasedAt, p.ExpiresAt, p.Notes, p.CreatedBy, p.CreatedAt, p.UpdatedAt)
-	return err
+	if err != nil {
+		return err
+	}
+
+	// A course sale is real money received: record it once in the ERP ledger.
+	var bundleName, patientName string
+	r.db.DB.QueryRow(`SELECT COALESCE(name,'') FROM course_bundles WHERE id=$1`, p.BundleID).Scan(&bundleName)
+	r.db.DB.QueryRow(`SELECT COALESCE(first_name||' '||last_name,'') FROM patients WHERE id=$1`, p.PatientID).Scan(&patientName)
+	return clinicledger.New(r.db).RecordIncome(clinicledger.Income{
+		TenantID:      p.TenantID,
+		RefType:       clinicledger.RefCoursePurchase,
+		RefID:         p.ID,
+		Category:      clinicledger.CategoryCourse,
+		Description:   fmt.Sprintf("ขายคอร์ส %s (%s)", bundleName, p.PurchaseNumber),
+		CustomerName:  patientName,
+		Amount:        p.PricePaid,
+		PaymentMethod: p.PaymentMethod,
+		BankAccountID: p.BankAccountID,
+		CreatedBy:     p.CreatedBy,
+	})
 }
 
 func (r *Repository) GetPurchase(tenantID, id string) (*CoursePurchase, error) {
@@ -286,6 +306,7 @@ func (r *Repository) UseCourse(tenantID, purchaseID, bundleItemID, doctorID, not
 		DoctorName:   doctorName,
 		PatientID:    patientID,
 		DoctorFee:    doctorFee,
+		FeeStatus:    "pending",
 		Notes:        notes,
 		UsedAt:       time.Now(),
 		CreatedBy:    createdBy,
@@ -320,7 +341,7 @@ func (r *Repository) UseCourse(tenantID, purchaseID, bundleItemID, doctorID, not
 func (r *Repository) ListUsageLogs(tenantID, purchaseID, doctorID string) ([]*CourseUsageLog, error) {
 	query := `SELECT ul.id, ul.tenant_id, ul.purchase_id, ul.bundle_item_id, ul.service_id, ul.service_name,
 		COALESCE(ul.doctor_id::text,''), ul.doctor_name, ul.patient_id, COALESCE(pt.first_name||' '||pt.last_name,''),
-		ul.doctor_fee, COALESCE(ul.notes,''), ul.used_at, COALESCE(ul.created_by,''), ul.created_at
+		ul.doctor_fee, ul.fee_status, COALESCE(ul.notes,''), ul.used_at, COALESCE(ul.created_by,''), ul.created_at
 		FROM course_usage_logs ul
 		LEFT JOIN patients pt ON ul.patient_id=pt.id
 		WHERE ul.tenant_id=$1`
@@ -349,7 +370,7 @@ func (r *Repository) ListUsageLogs(tenantID, purchaseID, doctorID string) ([]*Co
 		l := &CourseUsageLog{}
 		if err := rows.Scan(&l.ID, &l.TenantID, &l.PurchaseID, &l.BundleItemID, &l.ServiceID, &l.ServiceName,
 			&l.DoctorID, &l.DoctorName, &l.PatientID, &l.PatientName,
-			&l.DoctorFee, &l.Notes, &l.UsedAt, &l.CreatedBy, &l.CreatedAt); err != nil {
+			&l.DoctorFee, &l.FeeStatus, &l.Notes, &l.UsedAt, &l.CreatedBy, &l.CreatedAt); err != nil {
 			return nil, err
 		}
 		logs = append(logs, l)
@@ -359,28 +380,42 @@ func (r *Repository) ListUsageLogs(tenantID, purchaseID, doctorID string) ([]*Co
 
 // ==================== Doctor Fee Summary ====================
 
+// feeRows unions both places a doctor fee is earned: a course session used
+// (course_usage_logs) and a completed OPD visit (opd_visits.doctor_fee).
+const feeRows = `
+	SELECT COALESCE(doctor_id::text,'') AS doctor_id, COALESCE(doctor_name,'ไม่ระบุ') AS doctor_name,
+		doctor_fee AS fee, fee_status AS status, used_at AS at
+	FROM course_usage_logs WHERE tenant_id=$1
+	UNION ALL
+	SELECT COALESCE(v.doctor_id::text,''), COALESCE(d.name,'ไม่ระบุ'),
+		v.doctor_fee, v.doctor_fee_status, v.visit_date::timestamptz
+	FROM opd_visits v LEFT JOIN doctors d ON v.doctor_id=d.id
+	WHERE v.tenant_id=$1 AND v.status='completed' AND v.doctor_fee > 0`
+
 func (r *Repository) GetDoctorFeeSummary(tenantID, doctorID, dateFrom, dateTo string) ([]*DoctorFeeSummary, error) {
-	query := `SELECT COALESCE(ul.doctor_id::text,''), COALESCE(ul.doctor_name,'ไม่ระบุ'), SUM(ul.doctor_fee), COUNT(*)
-		FROM course_usage_logs ul WHERE ul.tenant_id=$1`
+	query := `SELECT doctor_id, MAX(doctor_name), SUM(fee),
+		COALESCE(SUM(CASE WHEN status='pending' THEN fee ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN status='paid' THEN fee ELSE 0 END),0), COUNT(*)
+		FROM (` + feeRows + `) f WHERE fee > 0`
 	args := []interface{}{tenantID}
 	idx := 2
 
 	if doctorID != "" {
-		query += fmt.Sprintf(" AND ul.doctor_id=$%d", idx)
+		query += fmt.Sprintf(" AND doctor_id=$%d", idx)
 		args = append(args, doctorID)
 		idx++
 	}
 	if dateFrom != "" {
-		query += fmt.Sprintf(" AND ul.used_at >= $%d::date", idx)
+		query += fmt.Sprintf(" AND at >= $%d::date", idx)
 		args = append(args, dateFrom)
 		idx++
 	}
 	if dateTo != "" {
-		query += fmt.Sprintf(" AND ul.used_at < ($%d::date + interval '1 day')", idx)
+		query += fmt.Sprintf(" AND at < ($%d::date + interval '1 day')", idx)
 		args = append(args, dateTo)
 		idx++
 	}
-	query += " GROUP BY ul.doctor_id, ul.doctor_name ORDER BY SUM(ul.doctor_fee) DESC"
+	query += " GROUP BY doctor_id ORDER BY SUM(fee) DESC"
 
 	rows, err := r.db.DB.Query(query, args...)
 	if err != nil {
@@ -390,10 +425,54 @@ func (r *Repository) GetDoctorFeeSummary(tenantID, doctorID, dateFrom, dateTo st
 	var summaries []*DoctorFeeSummary
 	for rows.Next() {
 		s := &DoctorFeeSummary{}
-		if err := rows.Scan(&s.DoctorID, &s.DoctorName, &s.TotalFee, &s.TotalSession); err != nil {
+		if err := rows.Scan(&s.DoctorID, &s.DoctorName, &s.TotalFee, &s.PendingFee, &s.PaidFee, &s.TotalSession); err != nil {
 			return nil, err
 		}
 		summaries = append(summaries, s)
 	}
 	return summaries, nil
+}
+
+// PayDoctorFees marks every pending fee of a doctor in the period as paid and
+// books one expense for the total in the ERP ledger.
+func (r *Repository) PayDoctorFees(tenantID, doctorID, dateFrom, dateTo, paidBy string) (float64, error) {
+	tx, err := r.db.DB.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	var total float64
+	var doctorName string
+	tx.QueryRow(`SELECT COALESCE(name,'') FROM doctors WHERE id=$1`, doctorID).Scan(&doctorName)
+
+	var courseTotal, visitTotal float64
+	err = tx.QueryRow(`WITH u AS (
+		UPDATE course_usage_logs SET fee_status='paid', fee_paid_at=NOW()
+		WHERE tenant_id=$1 AND doctor_id=$2 AND fee_status='pending'
+			AND (NULLIF($3,'') IS NULL OR used_at >= NULLIF($3,'')::date) AND (NULLIF($4,'') IS NULL OR used_at < NULLIF($4,'')::date + interval '1 day')
+		RETURNING doctor_fee) SELECT COALESCE(SUM(doctor_fee),0) FROM u`,
+		tenantID, doctorID, dateFrom, dateTo).Scan(&courseTotal)
+	if err != nil {
+		return 0, err
+	}
+	err = tx.QueryRow(`WITH u AS (
+		UPDATE opd_visits SET doctor_fee_status='paid', doctor_fee_paid_at=NOW()
+		WHERE tenant_id=$1 AND doctor_id=$2 AND doctor_fee_status='pending' AND status='completed'
+			AND (NULLIF($3,'') IS NULL OR visit_date >= NULLIF($3,'')::date) AND (NULLIF($4,'') IS NULL OR visit_date <= NULLIF($4,'')::date)
+		RETURNING doctor_fee) SELECT COALESCE(SUM(doctor_fee),0) FROM u`,
+		tenantID, doctorID, dateFrom, dateTo).Scan(&visitTotal)
+	if err != nil {
+		return 0, err
+	}
+	total = courseTotal + visitTotal
+	if total <= 0 {
+		return 0, nil
+	}
+
+	notes := fmt.Sprintf("ช่วง %s - %s", dateFrom, dateTo)
+	if err := clinicledger.New(r.db).RecordDoctorFeePayout(tenantID, doctorName, uuid.New().String(), total, paidBy, notes); err != nil {
+		return 0, err
+	}
+	return total, tx.Commit()
 }

@@ -36,8 +36,15 @@ type DashboardStats struct {
 	PopularServices []PopularService `json:"popularServices"`
 	TodayRevenue    float64          `json:"todayRevenue"`
 	MonthRevenue    float64          `json:"monthRevenue"`
-	TotalPatients   int              `json:"totalPatients"`
-	ActiveDoctors   int              `json:"activeDoctors"`
+	// Month income split by where the money came from (all read from the ERP ledger)
+	MonthCourseRevenue    float64 `json:"monthCourseRevenue"`
+	MonthTreatmentRevenue float64 `json:"monthTreatmentRevenue"`
+	MonthOtherRevenue     float64 `json:"monthOtherRevenue"`
+	// Doctor fees earned but not yet paid out, and paid out this month
+	PendingDoctorFee   float64 `json:"pendingDoctorFee"`
+	MonthDoctorFeePaid float64 `json:"monthDoctorFeePaid"`
+	TotalPatients      int     `json:"totalPatients"`
+	ActiveDoctors      int     `json:"activeDoctors"`
 }
 
 func (ss *StatsService) GetDashboardStats(tenantID string) (*DashboardStats, error) {
@@ -53,17 +60,31 @@ func (ss *StatsService) GetDashboardStats(tenantID string) (*DashboardStats, err
 	// Active doctors
 	ss.db.DB.QueryRow(`SELECT COUNT(*) FROM doctors WHERE tenant_id = $1 AND is_active = true`, tenantID).Scan(&stats.ActiveDoctors)
 
-	// Today's revenue from documents (invoices)
+	// Revenue = money actually received, read from the same ERP ledger as /erp-dashboard
 	ss.db.DB.QueryRow(`
-		SELECT COALESCE(SUM(total), 0) FROM documents
-		WHERE tenant_id = $1 AND document_type = 'invoice' AND created_at >= $2
+		SELECT COALESCE(SUM(amount), 0) FROM finance_transactions
+		WHERE tenant_id = $1 AND type = 'income' AND transaction_date >= $2::date
 	`, tenantID, todayStart).Scan(&stats.TodayRevenue)
 
 	// Month revenue
 	ss.db.DB.QueryRow(`
-		SELECT COALESCE(SUM(total), 0) FROM documents
-		WHERE tenant_id = $1 AND document_type = 'invoice' AND created_at >= $2
-	`, tenantID, monthStart).Scan(&stats.MonthRevenue)
+		SELECT COALESCE(SUM(amount), 0),
+			COALESCE(SUM(CASE WHEN reference_type = 'course_purchase' THEN amount ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN reference_type = 'opd_visit' THEN amount ELSE 0 END), 0)
+		FROM finance_transactions
+		WHERE tenant_id = $1 AND type = 'income' AND transaction_date >= $2::date
+	`, tenantID, monthStart).Scan(&stats.MonthRevenue, &stats.MonthCourseRevenue, &stats.MonthTreatmentRevenue)
+	stats.MonthOtherRevenue = stats.MonthRevenue - stats.MonthCourseRevenue - stats.MonthTreatmentRevenue
+
+	ss.db.DB.QueryRow(`
+		SELECT
+		 (SELECT COALESCE(SUM(doctor_fee),0) FROM course_usage_logs WHERE tenant_id=$1 AND fee_status='pending') +
+		 (SELECT COALESCE(SUM(doctor_fee),0) FROM opd_visits WHERE tenant_id=$1 AND status='completed' AND doctor_fee_status='pending')
+	`, tenantID).Scan(&stats.PendingDoctorFee)
+	ss.db.DB.QueryRow(`
+		SELECT COALESCE(SUM(amount), 0) FROM finance_transactions
+		WHERE tenant_id = $1 AND type = 'expense' AND reference_type = 'doctor_fee_payout' AND transaction_date >= $2::date
+	`, tenantID, monthStart).Scan(&stats.MonthDoctorFeePaid)
 
 	// Monthly stats (last 6 months)
 	for i := 5; i >= 0; i-- {
@@ -100,8 +121,8 @@ func (ss *StatsService) GetDashboardStats(tenantID string) (*DashboardStats, err
 		`, tenantID, mStart, mEnd).Scan(&ms.CancelledAppointments)
 
 		ss.db.DB.QueryRow(`
-			SELECT COALESCE(SUM(total), 0) FROM documents
-			WHERE tenant_id = $1 AND document_type = 'invoice' AND created_at >= $2 AND created_at < $3
+			SELECT COALESCE(SUM(amount), 0) FROM finance_transactions
+			WHERE tenant_id = $1 AND type = 'income' AND transaction_date >= $2::date AND transaction_date < $3::date
 		`, tenantID, mStart, mEnd).Scan(&ms.TotalRevenue)
 
 		stats.Monthly = append(stats.Monthly, ms)

@@ -170,7 +170,18 @@ func (h *Handler) Complete(c *fiber.Ctx) error {
 	tenantID := middleware.GetTenantID(c)
 	id := c.Params("id")
 
-	totalDF, err := h.service.CompleteWithAutoDF(tenantID, id)
+	var req struct {
+		PaymentMethod string `json:"paymentMethod"`
+		BankAccountID string `json:"bankAccountId"`
+	}
+	_ = c.BodyParser(&req) // body is optional; defaults to cash
+
+	pay := PaymentInfo{Method: req.PaymentMethod, BankAccountID: req.BankAccountID}
+	if adminName, ok := c.Locals("adminName").(string); ok {
+		pay.CreatedBy = adminName
+	}
+
+	totalDF, err := h.service.CompleteWithAutoDF(tenantID, id, pay)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to complete visit: " + err.Error()})
 	}

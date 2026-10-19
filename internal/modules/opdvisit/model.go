@@ -48,3 +48,10 @@ type OPDVisitService struct {
 	Notes         string    `json:"notes"`
 	CreatedAt     time.Time `json:"createdAt"`
 }
+
+// PaymentInfo describes how the patient paid when a visit is closed.
+type PaymentInfo struct {
+	Method        string
+	BankAccountID string
+	CreatedBy     string
+}

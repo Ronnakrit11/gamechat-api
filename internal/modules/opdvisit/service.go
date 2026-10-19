@@ -44,8 +44,8 @@ func (s *Service) DeleteService(visitID, serviceItemID string) error {
 	return s.repo.DeleteService(visitID, serviceItemID)
 }
 
-func (s *Service) CompleteWithAutoDF(tenantID, visitID string) (float64, error) {
-	return s.repo.CompleteWithAutoDF(tenantID, visitID)
+func (s *Service) CompleteWithAutoDF(tenantID, visitID string, pay PaymentInfo) (float64, error) {
+	return s.repo.CompleteWithAutoDF(tenantID, visitID, pay)
 }
 
 func (s *Service) GetTimeline(tenantID, patientID string) ([]*OPDVisit, error) {

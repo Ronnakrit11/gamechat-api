@@ -669,6 +669,34 @@ ALTER TABLE admins ADD COLUMN IF NOT EXISTS allowed_menus TEXT[];
 `,
 		},
 		{
+			name: "doctor fee payout status (course usage + opd visits)",
+			query: `
+ALTER TABLE course_usage_logs ADD COLUMN IF NOT EXISTS fee_status VARCHAR(20) NOT NULL DEFAULT 'pending';
+ALTER TABLE course_usage_logs ADD COLUMN IF NOT EXISTS fee_paid_at TIMESTAMPTZ;
+ALTER TABLE opd_visits ADD COLUMN IF NOT EXISTS doctor_fee_status VARCHAR(20) NOT NULL DEFAULT 'pending';
+ALTER TABLE opd_visits ADD COLUMN IF NOT EXISTS doctor_fee_paid_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_finance_tx_ref_unique ON finance_transactions(tenant_id, type, reference_type, reference_id);
+`,
+		},
+		{
+			name: "opd_visit_photos table",
+			query: `
+CREATE TABLE IF NOT EXISTS opd_visit_photos (
+    id          UUID PRIMARY KEY,
+    tenant_id   UUID NOT NULL,
+    visit_id    UUID NOT NULL REFERENCES opd_visits(id) ON DELETE CASCADE,
+    patient_id  UUID NOT NULL,
+    phase       VARCHAR(10) NOT NULL CHECK (phase IN ('before', 'after')),
+    url         TEXT NOT NULL,
+    caption     TEXT DEFAULT '',
+    created_by  VARCHAR(255) DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_opd_visit_photos_visit ON opd_visit_photos(visit_id);
+CREATE INDEX IF NOT EXISTS idx_opd_visit_photos_patient ON opd_visit_photos(tenant_id, patient_id);
+`,
+		},
+		{
 			name: "bot_defaults table",
 			query: `
 CREATE TABLE IF NOT EXISTS bot_defaults (

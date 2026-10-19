@@ -193,4 +193,5 @@ func setupERPRoutes(api fiber.Router, db *storage.Postgres, cfg *config.Config) 
 
 	feeGroup := api.Group("/doctor-fees", middleware.Protected(cfg.JWTSecret))
 	feeGroup.Get("/summary", cbHandler.GetDoctorFeeSummary)
+	feeGroup.Post("/pay", cbHandler.PayDoctorFees)
 }

@@ -180,3 +180,25 @@ func (h *Handler) GetDoctorFeeSummary(c *fiber.Ctx) error {
 	}
 	return c.JSON(summaries)
 }
+
+// PayDoctorFees settles all pending fees of one doctor for a period.
+func (h *Handler) PayDoctorFees(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+	var body struct {
+		DoctorID string `json:"doctorId"`
+		DateFrom string `json:"dateFrom"`
+		DateTo   string `json:"dateTo"`
+	}
+	if err := c.BodyParser(&body); err != nil || body.DoctorID == "" {
+		return c.Status(400).JSON(fiber.Map{"error": "doctorId is required"})
+	}
+	paidBy := ""
+	if adminName := c.Locals("adminName"); adminName != nil {
+		paidBy = adminName.(string)
+	}
+	total, err := h.service.PayDoctorFees(tenantID, body.DoctorID, body.DateFrom, body.DateTo, paidBy)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"success": true, "paid": total})
+}

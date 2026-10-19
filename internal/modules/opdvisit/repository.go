@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ronnakrit/chat-api/internal/modules/clinicledger"
 	"github.com/ronnakrit/chat-api/internal/storage"
 )
 
@@ -227,17 +228,38 @@ func (r *Repository) DeleteService(visitID, serviceItemID string) error {
 	return err
 }
 
-// CompleteWithAutoDF — auto-calculate doctor fee from visit services
-func (r *Repository) CompleteWithAutoDF(tenantID, visitID string) (float64, error) {
-	var totalDF float64
-	query := `SELECT COALESCE(SUM(doctor_fee), 0) FROM opd_visit_services WHERE visit_id = $1`
-	if err := r.db.DB.QueryRow(query, visitID).Scan(&totalDF); err != nil {
+// CompleteWithAutoDF closes a visit: it sums the doctor fee from the visit's
+// services (booked as a pending payable to the doctor) and records what the
+// patient paid for those services as income in the ERP ledger.
+func (r *Repository) CompleteWithAutoDF(tenantID, visitID string, pay PaymentInfo) (float64, error) {
+	var totalDF, totalPrice float64
+	query := `SELECT COALESCE(SUM(doctor_fee), 0), COALESCE(SUM(price), 0) FROM opd_visit_services WHERE visit_id = $1`
+	if err := r.db.DB.QueryRow(query, visitID).Scan(&totalDF, &totalPrice); err != nil {
 		return 0, err
 	}
 
 	now := time.Now()
 	updateQ := `UPDATE opd_visits SET doctor_fee = $1, doctor_fee_auto = true, status = 'completed', updated_at = $2 WHERE id = $3 AND tenant_id = $4`
-	_, err := r.db.DB.Exec(updateQ, totalDF, now, visitID, tenantID)
+	if _, err := r.db.DB.Exec(updateQ, totalDF, now, visitID, tenantID); err != nil {
+		return 0, err
+	}
+
+	var visitNumber, patientName string
+	r.db.DB.QueryRow(`SELECT COALESCE(v.visit_number,''), COALESCE(p.first_name||' '||p.last_name,'')
+		FROM opd_visits v LEFT JOIN patients p ON v.patient_id=p.id WHERE v.id=$1`, visitID).Scan(&visitNumber, &patientName)
+
+	err := clinicledger.New(r.db).RecordIncome(clinicledger.Income{
+		TenantID:      tenantID,
+		RefType:       clinicledger.RefOPDVisit,
+		RefID:         visitID,
+		Category:      clinicledger.CategoryTreatment,
+		Description:   "ค่าหัตถการ " + visitNumber,
+		CustomerName:  patientName,
+		Amount:        totalPrice,
+		PaymentMethod: pay.Method,
+		BankAccountID: pay.BankAccountID,
+		CreatedBy:     pay.CreatedBy,
+	})
 	return totalDF, err
 }
 

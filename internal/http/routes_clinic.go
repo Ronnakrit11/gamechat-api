@@ -28,6 +28,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/patient"
 	"github.com/ronnakrit/chat-api/internal/modules/referral"
 	"github.com/ronnakrit/chat-api/internal/modules/treatment"
+	"github.com/ronnakrit/chat-api/internal/modules/visitphoto"
 	"github.com/ronnakrit/chat-api/internal/realtime"
 	"github.com/ronnakrit/chat-api/internal/storage"
 )
@@ -251,6 +252,13 @@ func setupClinicRoutes(ctx context.Context, api fiber.Router, inboxGroup fiber.R
 	fcGroup.Post("/", fcHandler.Create)
 	fcGroup.Put("/:chartId", fcHandler.Update)
 	fcGroup.Delete("/:chartId", fcHandler.Delete)
+
+	// Before/after treatment photos (nested under OPD visits)
+	photoHandler := visitphoto.NewHandler(visitphoto.NewRepository(db))
+	photoGroup := api.Group("/opd-visits/:id/photos", middleware.Protected(cfg.JWTSecret))
+	photoGroup.Get("/", photoHandler.List)
+	photoGroup.Post("/", photoHandler.Create)
+	photoGroup.Delete("/:photoId", photoHandler.Delete)
 
 	// Medical Certificates
 	mcRepo := medcertificate.NewRepository(db)
