@@ -154,6 +154,12 @@ func (h *Handler) ListUsageLogs(c *fiber.Ctx) error {
 	tenantID := middleware.GetTenantID(c)
 	purchaseID := c.Query("purchaseId")
 	doctorID := c.Query("doctorId")
+	if scopedID, scoped := middleware.ScopedDoctor(c); scoped {
+		if scopedID == "" {
+			return c.JSON([]*CourseUsageLog{})
+		}
+		doctorID = scopedID // a doctor login only ever sees its own sessions
+	}
 	logs, err := h.service.ListUsageLogs(tenantID, purchaseID, doctorID)
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
@@ -171,6 +177,12 @@ func (h *Handler) GetDoctorFeeSummary(c *fiber.Ctx) error {
 	doctorID := c.Query("doctorId")
 	dateFrom := c.Query("dateFrom")
 	dateTo := c.Query("dateTo")
+	if scopedID, scoped := middleware.ScopedDoctor(c); scoped {
+		if scopedID == "" {
+			return c.JSON([]*DoctorFeeSummary{})
+		}
+		doctorID = scopedID // a doctor login only ever sees its own fees
+	}
 	summaries, err := h.service.GetDoctorFeeSummary(tenantID, doctorID, dateFrom, dateTo)
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
@@ -183,6 +195,9 @@ func (h *Handler) GetDoctorFeeSummary(c *fiber.Ctx) error {
 
 // PayDoctorFees settles all pending fees of one doctor for a period.
 func (h *Handler) PayDoctorFees(c *fiber.Ctx) error {
+	if _, scoped := middleware.ScopedDoctor(c); scoped {
+		return c.Status(403).JSON(fiber.Map{"error": "doctors cannot pay out doctor fees"})
+	}
 	tenantID := middleware.GetTenantID(c)
 	var body struct {
 		DoctorID string `json:"doctorId"`
