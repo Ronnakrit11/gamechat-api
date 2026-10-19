@@ -40,6 +40,25 @@ type Income struct {
 	PaymentMethod string
 	BankAccountID string
 	CreatedBy     string
+	Source        string // course | treatment | product | deposit | other
+	Channel       string // walk_in | line | facebook | instagram | whatsapp | ...
+	SlipURL       string
+}
+
+// SourceCategory maps a payment source to its ERP income category.
+func SourceCategory(source string) string {
+	switch source {
+	case "course":
+		return CategoryCourse
+	case "treatment":
+		return CategoryTreatment
+	case "product":
+		return "ขายสินค้า / ยา"
+	case "deposit":
+		return "มัดจำ"
+	default:
+		return "รายรับอื่นๆ"
+	}
 }
 
 // categoryID returns the id of the named category, creating it when missing.
@@ -67,24 +86,30 @@ func (l *Ledger) exists(tenantID, txType, refType, refID string) bool {
 
 // RecordIncome writes real money received. Idempotent per (RefType, RefID), so
 // closing a visit twice never double counts.
-func (l *Ledger) RecordIncome(in Income) error {
+func (l *Ledger) RecordIncome(in Income) (string, error) {
 	if in.Amount <= 0 || l.exists(in.TenantID, "income", in.RefType, in.RefID) {
-		return nil
+		return "", nil
 	}
 	if in.PaymentMethod == "" {
 		in.PaymentMethod = "cash"
 	}
 	now := time.Now()
+	if in.Category == "" {
+		in.Category = SourceCategory(in.Source)
+	}
 	catID := l.categoryID(in.TenantID, in.Category, "income", "#10b981")
+	paymentID := uuid.New().String()
 
 	receipt := fmt.Sprintf("PAY-%s-%03d", now.Format("20060102"), l.countPaymentsToday(in.TenantID, now))
 	if _, err := l.db.DB.Exec(`
 		INSERT INTO payments (id, tenant_id, reference_type, reference_id, customer_name, amount,
-			payment_method, bank_account_id, receipt_number, notes, status, payment_date, created_by, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7, NULLIF($8,'')::uuid, $9,$10,'completed',$11,$12,$11)`,
-		uuid.New().String(), in.TenantID, in.RefType, in.RefID, in.CustomerName, in.Amount,
-		in.PaymentMethod, in.BankAccountID, receipt, in.Description, now, in.CreatedBy); err != nil {
-		return err
+			payment_method, bank_account_id, receipt_number, notes, status, payment_date, created_by, created_at,
+			source, channel, slip_url)
+		VALUES ($1,$2,$3,$4,$5,$6,$7, NULLIF($8,'')::uuid, $9,$10,'completed',$11,$12,$11,$13,$14,$15)`,
+		paymentID, in.TenantID, in.RefType, in.RefID, in.CustomerName, in.Amount,
+		in.PaymentMethod, in.BankAccountID, receipt, in.Description, now, in.CreatedBy,
+		in.Source, in.Channel, in.SlipURL); err != nil {
+		return "", err
 	}
 	_, err := l.db.DB.Exec(`
 		INSERT INTO finance_transactions (id, tenant_id, type, category_id, bank_account_id, reference_type, reference_id,
@@ -92,7 +117,7 @@ func (l *Ledger) RecordIncome(in Income) error {
 		VALUES ($1,$2,'income', NULLIF($3,'')::uuid, NULLIF($4,'')::uuid, $5,$6,$7,$8,$9,$10,$11,$12)`,
 		uuid.New().String(), in.TenantID, catID, in.BankAccountID, in.RefType, in.RefID,
 		in.Description, in.Amount, now.Format("2006-01-02"), in.PaymentMethod, receipt, in.CreatedBy)
-	return err
+	return paymentID, err
 }
 
 // RecordDoctorFeePayout writes the expense for a doctor-fee payout batch.

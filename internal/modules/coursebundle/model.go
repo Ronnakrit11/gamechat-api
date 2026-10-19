@@ -50,6 +50,8 @@ type CoursePurchase struct {
 	// Request-only: how the customer paid for this course (recorded to the ERP ledger).
 	PaymentMethod string `json:"paymentMethod,omitempty"`
 	BankAccountID string `json:"bankAccountId,omitempty"`
+	Channel       string `json:"channel,omitempty"`
+	SlipURL       string `json:"slipUrl,omitempty"`
 }
 
 type CourseUsageLog struct {

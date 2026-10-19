@@ -18,6 +18,9 @@ type Payment struct {
 	PaymentDate   time.Time `json:"paymentDate"`
 	CreatedBy     string    `json:"createdBy"`
 	CreatedAt     time.Time `json:"createdAt"`
+	Source        string    `json:"source"`
+	Channel       string    `json:"channel"`
+	SlipURL       string    `json:"slipUrl"`
 }
 
 type DailySettlement struct {

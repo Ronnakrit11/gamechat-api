@@ -56,7 +56,8 @@ func (r *Repository) GetByID(tenantID, id string) (*Payment, error) {
 			COALESCE(p.customer_name,''), p.amount, COALESCE(p.payment_method,'cash'),
 			COALESCE(p.bank_account_id::text,''), COALESCE(ba.name,''),
 			COALESCE(p.receipt_number,''), COALESCE(p.notes,''), COALESCE(p.status,'completed'),
-			p.payment_date, COALESCE(p.created_by,''), p.created_at
+			p.payment_date, COALESCE(p.created_by,''), p.created_at,
+			COALESCE(p.source,''), COALESCE(p.channel,''), COALESCE(p.slip_url,'')
 		FROM payments p
 		LEFT JOIN bank_accounts ba ON p.bank_account_id = ba.id
 		WHERE p.id=$1 AND p.tenant_id=$2
@@ -68,6 +69,7 @@ func (r *Repository) GetByID(tenantID, id string) (*Payment, error) {
 		&p.BankAccountID, &p.BankName,
 		&p.ReceiptNumber, &p.Notes, &p.Status,
 		&p.PaymentDate, &p.CreatedBy, &p.CreatedAt,
+		&p.Source, &p.Channel, &p.SlipURL,
 	)
 	if err != nil {
 		return nil, err
@@ -81,7 +83,8 @@ func (r *Repository) List(tenantID, startDate, endDate, method string) ([]*Payme
 			COALESCE(p.customer_name,''), p.amount, COALESCE(p.payment_method,'cash'),
 			COALESCE(p.bank_account_id::text,''), COALESCE(ba.name,''),
 			COALESCE(p.receipt_number,''), COALESCE(p.notes,''), COALESCE(p.status,'completed'),
-			p.payment_date, COALESCE(p.created_by,''), p.created_at
+			p.payment_date, COALESCE(p.created_by,''), p.created_at,
+			COALESCE(p.source,''), COALESCE(p.channel,''), COALESCE(p.slip_url,'')
 		FROM payments p
 		LEFT JOIN bank_accounts ba ON p.bank_account_id = ba.id
 		WHERE p.tenant_id=$1
@@ -122,6 +125,7 @@ func (r *Repository) List(tenantID, startDate, endDate, method string) ([]*Payme
 			&p.BankAccountID, &p.BankName,
 			&p.ReceiptNumber, &p.Notes, &p.Status,
 			&p.PaymentDate, &p.CreatedBy, &p.CreatedAt,
+			&p.Source, &p.Channel, &p.SlipURL,
 		); err != nil {
 			return nil, err
 		}

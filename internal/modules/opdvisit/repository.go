@@ -248,7 +248,7 @@ func (r *Repository) CompleteWithAutoDF(tenantID, visitID string, pay PaymentInf
 	r.db.DB.QueryRow(`SELECT COALESCE(v.visit_number,''), COALESCE(p.first_name||' '||p.last_name,'')
 		FROM opd_visits v LEFT JOIN patients p ON v.patient_id=p.id WHERE v.id=$1`, visitID).Scan(&visitNumber, &patientName)
 
-	err := clinicledger.New(r.db).RecordIncome(clinicledger.Income{
+	_, err := clinicledger.New(r.db).RecordIncome(clinicledger.Income{
 		TenantID:      tenantID,
 		RefType:       clinicledger.RefOPDVisit,
 		RefID:         visitID,
@@ -259,6 +259,7 @@ func (r *Repository) CompleteWithAutoDF(tenantID, visitID string, pay PaymentInf
 		PaymentMethod: pay.Method,
 		BankAccountID: pay.BankAccountID,
 		CreatedBy:     pay.CreatedBy,
+		Source:        "treatment",
 	})
 	return totalDF, err
 }

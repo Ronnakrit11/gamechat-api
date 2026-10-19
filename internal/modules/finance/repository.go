@@ -271,5 +271,42 @@ func (r *Repository) GetDashboardStats(tenantID string) (*DashboardStats, error)
 		}
 	}
 
+	stats.IncomeBySource = r.labelTotals(`
+		SELECT COALESCE(fc.name,'ไม่ระบุ'), SUM(ft.amount) FROM finance_transactions ft
+		LEFT JOIN finance_categories fc ON ft.category_id = fc.id
+		WHERE ft.tenant_id=$1 AND ft.type='income' AND ft.transaction_date >= $2
+		GROUP BY fc.name ORDER BY SUM(ft.amount) DESC`, tenantID, monthStart)
+	stats.IncomeByMethod = r.labelTotals(`
+		SELECT COALESCE(NULLIF(payment_method,''),'cash'), SUM(amount) FROM finance_transactions
+		WHERE tenant_id=$1 AND type='income' AND transaction_date >= $2
+		GROUP BY 1 ORDER BY SUM(amount) DESC`, tenantID, monthStart)
+	stats.ExpenseByCategory = r.labelTotals(`
+		SELECT COALESCE(fc.name,'ไม่ระบุ'), SUM(ft.amount) FROM finance_transactions ft
+		LEFT JOIN finance_categories fc ON ft.category_id = fc.id
+		WHERE ft.tenant_id=$1 AND ft.type='expense' AND ft.transaction_date >= $2
+		GROUP BY fc.name ORDER BY SUM(ft.amount) DESC`, tenantID, monthStart)
+
+	r.db.DB.QueryRow(`
+		SELECT
+		 (SELECT COALESCE(SUM(doctor_fee),0) FROM course_usage_logs WHERE tenant_id=$1 AND fee_status='pending') +
+		 (SELECT COALESCE(SUM(doctor_fee),0) FROM opd_visits WHERE tenant_id=$1 AND status='completed' AND doctor_fee_status='pending')
+	`, tenantID).Scan(&stats.PendingDoctorFee)
+
 	return stats, nil
+}
+
+func (r *Repository) labelTotals(query string, args ...interface{}) []LabelTotal {
+	out := []LabelTotal{}
+	rows, err := r.db.DB.Query(query, args...)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var lt LabelTotal
+		if rows.Scan(&lt.Label, &lt.Total) == nil {
+			out = append(out, lt)
+		}
+	}
+	return out
 }

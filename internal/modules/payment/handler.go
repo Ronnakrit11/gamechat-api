@@ -1,10 +1,11 @@
 package payment
 
 import (
-	"time"
-
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
 	"github.com/ronnakrit/chat-api/internal/http/middleware"
+	"github.com/ronnakrit/chat-api/internal/modules/clinicledger"
+	"time"
 )
 
 type Handler struct {
@@ -15,15 +16,19 @@ func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
+// Create records money received from a customer (e.g. a transfer slip sent in chat).
+// It writes both the payment (for daily settlement) and the ERP income entry, so
+// every dashboard shows the same number.
 func (h *Handler) Create(c *fiber.Ctx) error {
 	tenantID := middleware.GetTenantID(c)
 	var req struct {
-		ReferenceType string  `json:"referenceType"`
-		ReferenceID   string  `json:"referenceId"`
 		CustomerName  string  `json:"customerName"`
 		Amount        float64 `json:"amount"`
 		PaymentMethod string  `json:"paymentMethod"`
 		BankAccountID string  `json:"bankAccountId"`
+		Source        string  `json:"source"`
+		Channel       string  `json:"channel"`
+		SlipURL       string  `json:"slipUrl"`
 		Notes         string  `json:"notes"`
 	}
 	if err := c.BodyParser(&req); err != nil {
@@ -38,27 +43,37 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 		createdBy = name
 	}
 
-	p := &Payment{
+	desc := clinicledger.SourceCategory(req.Source)
+	if req.CustomerName != "" {
+		desc += " - " + req.CustomerName
+	}
+	if req.Notes != "" {
+		desc += " (" + req.Notes + ")"
+	}
+
+	id, err := clinicledger.New(h.service.repo.db).RecordIncome(clinicledger.Income{
 		TenantID:      tenantID,
-		ReferenceType: req.ReferenceType,
-		ReferenceID:   req.ReferenceID,
+		RefType:       "manual",
+		RefID:         uuid.New().String(),
+		Description:   desc,
 		CustomerName:  req.CustomerName,
 		Amount:        req.Amount,
 		PaymentMethod: req.PaymentMethod,
 		BankAccountID: req.BankAccountID,
-		Notes:         req.Notes,
 		CreatedBy:     createdBy,
-		PaymentDate:   time.Now(),
-	}
-	if err := h.service.Create(p); err != nil {
+		Source:        req.Source,
+		Channel:       req.Channel,
+		SlipURL:       req.SlipURL,
+	})
+	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": true, "message": "Failed to create payment: " + err.Error()})
 	}
 
-	result, _ := h.service.GetByID(tenantID, p.ID)
-	if result != nil {
-		return c.Status(fiber.StatusCreated).JSON(result)
+	result, err := h.service.GetByID(tenantID, id)
+	if err != nil {
+		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"id": id})
 	}
-	return c.Status(fiber.StatusCreated).JSON(p)
+	return c.Status(fiber.StatusCreated).JSON(result)
 }
 
 func (h *Handler) List(c *fiber.Ctx) error {

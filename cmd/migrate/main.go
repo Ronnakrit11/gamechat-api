@@ -697,6 +697,14 @@ CREATE INDEX IF NOT EXISTS idx_opd_visit_photos_patient ON opd_visit_photos(tena
 `,
 		},
 		{
+			name: "payments source/channel/slip",
+			query: `
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS source VARCHAR(30) NOT NULL DEFAULT '';
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS channel VARCHAR(30) NOT NULL DEFAULT '';
+ALTER TABLE payments ADD COLUMN IF NOT EXISTS slip_url TEXT NOT NULL DEFAULT '';
+`,
+		},
+		{
 			name: "bot_defaults table",
 			query: `
 CREATE TABLE IF NOT EXISTS bot_defaults (

@@ -172,7 +172,7 @@ func (r *Repository) CreatePurchase(p *CoursePurchase) error {
 	var bundleName, patientName string
 	r.db.DB.QueryRow(`SELECT COALESCE(name,'') FROM course_bundles WHERE id=$1`, p.BundleID).Scan(&bundleName)
 	r.db.DB.QueryRow(`SELECT COALESCE(first_name||' '||last_name,'') FROM patients WHERE id=$1`, p.PatientID).Scan(&patientName)
-	return clinicledger.New(r.db).RecordIncome(clinicledger.Income{
+	_, err = clinicledger.New(r.db).RecordIncome(clinicledger.Income{
 		TenantID:      p.TenantID,
 		RefType:       clinicledger.RefCoursePurchase,
 		RefID:         p.ID,
@@ -183,7 +183,11 @@ func (r *Repository) CreatePurchase(p *CoursePurchase) error {
 		PaymentMethod: p.PaymentMethod,
 		BankAccountID: p.BankAccountID,
 		CreatedBy:     p.CreatedBy,
+		Source:        "course",
+		Channel:       p.Channel,
+		SlipURL:       p.SlipURL,
 	})
+	return err
 }
 
 func (r *Repository) GetPurchase(tenantID, id string) (*CoursePurchase, error) {
