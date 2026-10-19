@@ -81,3 +81,18 @@ type DoctorFeeSummary struct {
 	PaidFee      float64 `json:"paidFee"`
 	TotalSession int     `json:"totalSession"`
 }
+
+// DoctorFeeDetail is one earned doctor fee: a course session used, or a completed OPD visit.
+type DoctorFeeDetail struct {
+	ID          string    `json:"id"`
+	Source      string    `json:"source"` // "course" | "visit"
+	Date        time.Time `json:"date"`
+	PatientName string    `json:"patientName"`
+	ServiceName string    `json:"serviceName"`
+	DoctorID    string    `json:"doctorId"`
+	DoctorName  string    `json:"doctorName"`
+	Fee         float64   `json:"fee"`
+	FeeStatus   string    `json:"feeStatus"`
+	Notes       string    `json:"notes"`
+	CreatedBy   string    `json:"createdBy"`
+}

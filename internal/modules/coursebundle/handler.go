@@ -217,3 +217,20 @@ func (h *Handler) PayDoctorFees(c *fiber.Ctx) error {
 	}
 	return c.JSON(fiber.Map{"success": true, "paid": total})
 }
+
+// ListDoctorFeeDetails is the detail behind GetDoctorFeeSummary.
+func (h *Handler) ListDoctorFeeDetails(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+	doctorID := c.Query("doctorId")
+	if scopedID, scoped := middleware.ScopedDoctor(c); scoped {
+		if scopedID == "" {
+			return c.JSON([]*DoctorFeeDetail{})
+		}
+		doctorID = scopedID // a doctor login only ever sees its own fees
+	}
+	details, err := h.service.ListDoctorFeeDetails(tenantID, doctorID, c.Query("dateFrom"), c.Query("dateTo"))
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(details)
+}

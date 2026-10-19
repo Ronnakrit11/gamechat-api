@@ -42,3 +42,7 @@ func (s *Service) GetDoctorFeeSummary(tenantID, doctorID, dateFrom, dateTo strin
 func (s *Service) PayDoctorFees(tenantID, doctorID, dateFrom, dateTo, paidBy string) (float64, error) {
 	return s.repo.PayDoctorFees(tenantID, doctorID, dateFrom, dateTo, paidBy)
 }
+
+func (s *Service) ListDoctorFeeDetails(tenantID, doctorID, dateFrom, dateTo string) ([]*DoctorFeeDetail, error) {
+	return s.repo.ListDoctorFeeDetails(tenantID, doctorID, dateFrom, dateTo)
+}

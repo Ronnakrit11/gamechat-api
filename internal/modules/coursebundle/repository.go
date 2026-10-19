@@ -480,3 +480,58 @@ func (r *Repository) PayDoctorFees(tenantID, doctorID, dateFrom, dateTo, paidBy 
 	}
 	return total, tx.Commit()
 }
+
+// ListDoctorFeeDetails lists every fee behind the summary (course sessions and
+// completed visits), newest first, with the same filters as GetDoctorFeeSummary.
+func (r *Repository) ListDoctorFeeDetails(tenantID, doctorID, dateFrom, dateTo string) ([]*DoctorFeeDetail, error) {
+	query := `SELECT id, source, at, patient_name, service_name, doctor_id, doctor_name, fee, status, notes, created_by FROM (
+		SELECT ul.id::text AS id, 'course' AS source, ul.used_at AS at,
+			COALESCE(pt.first_name||' '||pt.last_name,'') AS patient_name, COALESCE(ul.service_name,'') AS service_name,
+			COALESCE(ul.doctor_id::text,'') AS doctor_id, COALESCE(ul.doctor_name,'ไม่ระบุ') AS doctor_name,
+			ul.doctor_fee AS fee, ul.fee_status AS status, COALESCE(ul.notes,'') AS notes, COALESCE(ul.created_by,'') AS created_by
+		FROM course_usage_logs ul LEFT JOIN patients pt ON ul.patient_id = pt.id
+		WHERE ul.tenant_id=$1
+		UNION ALL
+		SELECT v.id::text, 'visit', v.visit_date::timestamptz,
+			COALESCE(pt.first_name||' '||pt.last_name,''),
+			COALESCE(NULLIF((SELECT string_agg(vs.service_name, ', ') FROM opd_visit_services vs WHERE vs.visit_id = v.id), ''), 'Visit ' || COALESCE(v.visit_number,'')),
+			COALESCE(v.doctor_id::text,''), COALESCE(d.name,'ไม่ระบุ'),
+			v.doctor_fee, v.doctor_fee_status, COALESCE(v.notes,''), COALESCE(v.created_by,'')
+		FROM opd_visits v LEFT JOIN patients pt ON v.patient_id = pt.id LEFT JOIN doctors d ON v.doctor_id = d.id
+		WHERE v.tenant_id=$1 AND v.status='completed' AND v.doctor_fee > 0
+	) f WHERE fee > 0`
+	args := []interface{}{tenantID}
+	idx := 2
+	if doctorID != "" {
+		query += fmt.Sprintf(" AND doctor_id=$%d", idx)
+		args = append(args, doctorID)
+		idx++
+	}
+	if dateFrom != "" {
+		query += fmt.Sprintf(" AND at >= $%d::date", idx)
+		args = append(args, dateFrom)
+		idx++
+	}
+	if dateTo != "" {
+		query += fmt.Sprintf(" AND at < ($%d::date + interval '1 day')", idx)
+		args = append(args, dateTo)
+		idx++
+	}
+	query += " ORDER BY at DESC LIMIT 500"
+
+	rows, err := r.db.DB.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	details := []*DoctorFeeDetail{}
+	for rows.Next() {
+		d := &DoctorFeeDetail{}
+		if err := rows.Scan(&d.ID, &d.Source, &d.Date, &d.PatientName, &d.ServiceName, &d.DoctorID, &d.DoctorName,
+			&d.Fee, &d.FeeStatus, &d.Notes, &d.CreatedBy); err != nil {
+			return nil, err
+		}
+		details = append(details, d)
+	}
+	return details, nil
+}
