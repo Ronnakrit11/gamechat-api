@@ -46,3 +46,7 @@ func (s *Service) PayDoctorFees(tenantID, doctorID, dateFrom, dateTo, paidBy str
 func (s *Service) ListDoctorFeeDetails(tenantID, doctorID, dateFrom, dateTo string) ([]*DoctorFeeDetail, error) {
 	return s.repo.ListDoctorFeeDetails(tenantID, doctorID, dateFrom, dateTo)
 }
+
+func (s *Service) SetBundleActive(tenantID, id string, active bool) error {
+	return s.repo.SetBundleActive(tenantID, id, active)
+}

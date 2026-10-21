@@ -180,6 +180,7 @@ func setupERPRoutes(api fiber.Router, db *storage.Postgres, cfg *config.Config) 
 	bundleGroup.Post("/", cbHandler.CreateBundle)
 	bundleGroup.Get("/:id", cbHandler.GetBundle)
 	bundleGroup.Put("/:id", cbHandler.UpdateBundle)
+	bundleGroup.Put("/:id/active", cbHandler.SetBundleActive)
 	bundleGroup.Delete("/:id", cbHandler.DeleteBundle)
 
 	purchaseGroup := api.Group("/course-purchases", middleware.Protected(cfg.JWTSecret))

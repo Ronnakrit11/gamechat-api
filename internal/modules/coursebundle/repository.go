@@ -96,18 +96,41 @@ func (r *Repository) UpdateBundle(b *CourseBundle) error {
 		return err
 	}
 
-	// Replace items: delete old, insert new
-	r.db.DB.Exec(`DELETE FROM course_bundle_items WHERE bundle_id=$1`, b.ID)
+	// Sync items by position instead of delete-and-recreate: course_usage_logs
+	// reference the item rows with ON DELETE CASCADE, so recreating them on every
+	// edit would wipe the course's usage history (and the doctor fees in it).
+	existing := map[int]string{}
+	if rows, err := r.db.DB.Query(`SELECT id::text, sort_order FROM course_bundle_items WHERE bundle_id=$1`, b.ID); err == nil {
+		for rows.Next() {
+			var id string
+			var order int
+			if rows.Scan(&id, &order) == nil {
+				existing[order] = id
+			}
+		}
+		rows.Close()
+	}
 	for i := range b.Items {
 		item := &b.Items[i]
-		item.ID = uuid.New().String()
 		item.BundleID = b.ID
 		if item.DoctorFeeType == "" {
 			item.DoctorFeeType = "fixed"
 		}
+		if id, ok := existing[item.SortOrder]; ok {
+			item.ID = id
+			delete(existing, item.SortOrder)
+			r.db.DB.Exec(`UPDATE course_bundle_items SET service_id=$1, sessions=$2, doctor_fee_per_session=$3, doctor_fee_type=$4 WHERE id=$5`,
+				item.ServiceID, item.Sessions, item.DoctorFeePerSession, item.DoctorFeeType, id)
+			continue
+		}
+		item.ID = uuid.New().String()
 		r.db.DB.Exec(`INSERT INTO course_bundle_items (id, bundle_id, service_id, sessions, doctor_fee_per_session, doctor_fee_type, sort_order, created_at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
 			item.ID, item.BundleID, item.ServiceID, item.Sessions, item.DoctorFeePerSession, item.DoctorFeeType, item.SortOrder, time.Now())
+	}
+	// Items the owner removed from the course
+	for _, id := range existing {
+		r.db.DB.Exec(`DELETE FROM course_bundle_items WHERE id=$1`, id)
 	}
 	return nil
 }
@@ -534,4 +557,10 @@ func (r *Repository) ListDoctorFeeDetails(tenantID, doctorID, dateFrom, dateTo s
 		details = append(details, d)
 	}
 	return details, nil
+}
+
+// SetBundleActive opens/closes a course for sale without touching anything else.
+func (r *Repository) SetBundleActive(tenantID, id string, active bool) error {
+	_, err := r.db.DB.Exec(`UPDATE course_bundles SET is_active=$1, updated_at=NOW() WHERE tenant_id=$2 AND id=$3`, active, tenantID, id)
+	return err
 }

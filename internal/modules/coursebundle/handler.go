@@ -66,6 +66,20 @@ func (h *Handler) UpdateBundle(c *fiber.Ctx) error {
 	return c.JSON(b)
 }
 
+// SetBundleActive toggles whether a course is open for sale.
+func (h *Handler) SetBundleActive(c *fiber.Ctx) error {
+	var body struct {
+		IsActive bool `json:"isActive"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "invalid request"})
+	}
+	if err := h.service.SetBundleActive(middleware.GetTenantID(c), c.Params("id"), body.IsActive); err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"success": true, "isActive": body.IsActive})
+}
+
 func (h *Handler) DeleteBundle(c *fiber.Ctx) error {
 	tenantID := middleware.GetTenantID(c)
 	if err := h.service.DeleteBundle(tenantID, c.Params("id")); err != nil {
