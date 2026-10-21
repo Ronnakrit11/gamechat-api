@@ -1,6 +1,9 @@
 package waha
 
 import (
+	"errors"
+	"strings"
+
 	"github.com/gofiber/fiber/v2"
 	"github.com/ronnakrit/chat-api/internal/http/middleware"
 )
@@ -46,6 +49,12 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 	}
 
 	account, err := h.service.Create(tenantID, userID, req.Name, webhookBaseURL)
+	if errors.Is(err, ErrSessionInUse) {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error":   true,
+			"message": strings.TrimPrefix(err.Error(), ErrSessionInUse.Error()+": "),
+		})
+	}
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error":   true,

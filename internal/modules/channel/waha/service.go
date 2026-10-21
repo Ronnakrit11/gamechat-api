@@ -1,8 +1,12 @@
 package waha
 
 import (
+	"errors"
 	"fmt"
 )
+
+// ErrSessionInUse means the single WAHA Core session is already attached to an account.
+var ErrSessionInUse = errors.New("session in use")
 
 type Service struct {
 	repo   *Repository
@@ -20,6 +24,16 @@ func (s *Service) Create(tenantID, userID, name, webhookBaseURL string) (*WAHAAc
 	// WAHA Core only supports 'default' session
 	sessionName := "default"
 	webhookURL := fmt.Sprintf("%s/webhook/waha/%s", webhookBaseURL, sessionName)
+
+	// The one WAHA session can back only one account (session_name is unique).
+	// Check before touching WAHA: the failure cleanup below deletes the live
+	// session, which must never happen to an account that already owns it.
+	if existing, err := s.repo.GetBySessionName(sessionName); err == nil && existing != nil {
+		if existing.TenantID == tenantID {
+			return nil, fmt.Errorf("%w: บัญชี \"%s\" ใช้ WhatsApp (WAHA) อยู่แล้ว ลบบัญชีนั้นก่อนจึงจะเพิ่มใหม่ได้", ErrSessionInUse, existing.Name)
+		}
+		return nil, fmt.Errorf("%w: WhatsApp (WAHA) ถูกใช้งานโดยบัญชีอื่นแล้ว", ErrSessionInUse)
+	}
 
 	// Check if session exists and its status
 	session, err := s.client.GetSession(sessionName)
