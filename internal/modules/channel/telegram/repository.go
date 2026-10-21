@@ -18,7 +18,7 @@ func NewRepository(db *storage.Postgres) *Repository {
 
 func (r *Repository) Create(account *TelegramAccount) error {
 	query := `
-		INSERT INTO telegram_accounts (id, tenant_id, owner_user_id, name, phone, user_id, username, first_name, last_name, session_data, status, created_at, updated_at)
+		INSERT INTO telegram_accounts (id, tenant_id, owner_user_id, name, phone, user_id_tg, username, first_name, last_name, session_data, status, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 	`
 	_, err := r.db.DB.Exec(query,
@@ -45,7 +45,7 @@ func (r *Repository) GetByTenantID(tenantID string) ([]*TelegramAccount, error) 
 
 func (r *Repository) GetByOwnerUserID(ownerUserID string) ([]*TelegramAccount, error) {
 	query := `
-		SELECT id, tenant_id, COALESCE(owner_user_id::text, ''), name, phone, user_id, username, first_name, last_name, session_data, status, created_at, updated_at
+		SELECT id, tenant_id, COALESCE(owner_user_id::text, ''), name, phone, user_id_tg, username, first_name, last_name, session_data, status, created_at, updated_at
 		FROM telegram_accounts
 		WHERE owner_user_id = $1
 		ORDER BY created_at DESC
@@ -83,7 +83,7 @@ func (r *Repository) GetByOwnerUserID(ownerUserID string) ([]*TelegramAccount, e
 
 func (r *Repository) GetByID(id string) (*TelegramAccount, error) {
 	query := `
-		SELECT id, tenant_id, COALESCE(owner_user_id::text, ''), name, phone, user_id, username, first_name, last_name, session_data, status, created_at, updated_at
+		SELECT id, tenant_id, COALESCE(owner_user_id::text, ''), name, phone, user_id_tg, username, first_name, last_name, session_data, status, created_at, updated_at
 		FROM telegram_accounts
 		WHERE id = $1
 	`
@@ -111,9 +111,9 @@ func (r *Repository) GetByID(id string) (*TelegramAccount, error) {
 
 func (r *Repository) GetByUserID(userID int64) (*TelegramAccount, error) {
 	query := `
-		SELECT id, tenant_id, COALESCE(owner_user_id::text, ''), name, phone, user_id, username, first_name, last_name, session_data, status, created_at, updated_at
+		SELECT id, tenant_id, COALESCE(owner_user_id::text, ''), name, phone, user_id_tg, username, first_name, last_name, session_data, status, created_at, updated_at
 		FROM telegram_accounts
-		WHERE user_id = $1
+		WHERE user_id_tg = $1
 	`
 	account := &TelegramAccount{}
 	err := r.db.DB.QueryRow(query, userID).Scan(
@@ -139,7 +139,7 @@ func (r *Repository) GetByUserID(userID int64) (*TelegramAccount, error) {
 
 func (r *Repository) GetByPhone(phone string) (*TelegramAccount, error) {
 	query := `
-		SELECT id, tenant_id, COALESCE(owner_user_id::text, ''), name, phone, user_id, username, first_name, last_name, session_data, status, created_at, updated_at
+		SELECT id, tenant_id, COALESCE(owner_user_id::text, ''), name, phone, user_id_tg, username, first_name, last_name, session_data, status, created_at, updated_at
 		FROM telegram_accounts
 		WHERE phone = $1
 	`
@@ -300,7 +300,7 @@ func (r *Repository) GetByBotID(botID string) (*TelegramAccount, error) {
 
 func (r *Repository) ListAll() ([]*TelegramAccount, error) {
 	query := `
-		SELECT id, tenant_id, COALESCE(owner_user_id::text, ''), name, phone, user_id, username, first_name, last_name, session_data, status, created_at, updated_at
+		SELECT id, tenant_id, COALESCE(owner_user_id::text, ''), name, phone, user_id_tg, username, first_name, last_name, session_data, status, created_at, updated_at
 		FROM telegram_accounts
 		WHERE status = 'active'
 		ORDER BY created_at DESC
