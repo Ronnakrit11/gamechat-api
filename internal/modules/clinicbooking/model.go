@@ -29,6 +29,7 @@ type Settings struct {
 	ReceiverAccountNumber string    `json:"receiverAccountNumber"`
 	PaymentInstructions   string    `json:"paymentInstructions"`
 	PromptPayQRURL        string    `json:"promptpayQrUrl"`
+	ReceiverAccountName   string    `json:"receiverAccountName"`
 	UpdatedAt             time.Time `json:"updatedAt"`
 }
 

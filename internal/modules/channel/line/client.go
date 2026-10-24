@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -393,7 +395,8 @@ func (c *Client) doRequest(method, path string, body interface{}) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("LINE API error: %d", resp.StatusCode)
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("LINE API error: %d %s", resp.StatusCode, strings.TrimSpace(string(detail)))
 	}
 
 	return nil

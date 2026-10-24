@@ -50,13 +50,16 @@ type slip2goResponse struct {
 	} `json:"data"`
 }
 
+type receiverCondition struct {
+	AccountType   string `json:"accountType,omitempty"`
+	AccountNameTH string `json:"accountNameTH,omitempty"`
+	AccountNumber string `json:"accountNumber,omitempty"`
+}
+
 type slipPayload struct {
-	CheckDuplicate bool `json:"checkDuplicate"`
-	CheckReceiver  []struct {
-		AccountType   string `json:"accountType,omitempty"`
-		AccountNumber string `json:"accountNumber,omitempty"`
-	} `json:"checkReceiver,omitempty"`
-	CheckAmount struct {
+	CheckDuplicate bool                `json:"checkDuplicate"`
+	CheckReceiver  []receiverCondition `json:"checkReceiver,omitempty"`
+	CheckAmount    struct {
 		Type   string `json:"type"`
 		Amount string `json:"amount"`
 	} `json:"checkAmount"`
@@ -76,11 +79,12 @@ func VerifySlipImage(ctx context.Context, st *Settings, imageURL string, minAmou
 	p.CheckDuplicate = true
 	p.CheckAmount.Type = "gte"
 	p.CheckAmount.Amount = strconv.FormatFloat(minAmount, 'f', -1, 64)
-	if st.ReceiverAccountNumber != "" {
-		p.CheckReceiver = append(p.CheckReceiver, struct {
-			AccountType   string `json:"accountType,omitempty"`
-			AccountNumber string `json:"accountNumber,omitempty"`
-		}{st.ReceiverAccountType, st.ReceiverAccountNumber})
+	// Bank slips mask the receiver account and often omit the PromptPay proxy, so the name is the
+	// most reliable receiver check; type/number are applied only when the owner filled them in.
+	if st.ReceiverAccountNumber != "" || st.ReceiverAccountName != "" {
+		p.CheckReceiver = append(p.CheckReceiver, receiverCondition{
+			AccountType: st.ReceiverAccountType, AccountNumber: st.ReceiverAccountNumber, AccountNameTH: st.ReceiverAccountName,
+		})
 	}
 	payload, _ := json.Marshal(p)
 
