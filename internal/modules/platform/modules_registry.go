@@ -41,6 +41,7 @@ var ModuleRegistry = []ModuleInfo{
 	{Key: "/doctors", Label: "แพทย์", Group: "คลินิก"},
 	{Key: "/examination-rooms", Label: "ห้องตรวจ", Group: "คลินิก"},
 	{Key: "/clinic-services", Label: "บริการ/หัตถการ", Group: "คลินิก"},
+	{Key: "/booking-settings", Label: "ตั้งค่าคิว & มัดจำ", Group: "คลินิก"},
 	{Key: "/medications", Label: "คลังยา", Group: "คลินิก"},
 	{Key: "/opd-visits", Label: "OPD วันนี้", Group: "คลินิก"},
 	{Key: "/form-settings", Label: "ตั้งค่าฟอร์ม", Group: "คลินิก"},

@@ -90,6 +90,13 @@ type BookingContext struct {
 	Name        string `json:"name"`
 	Phone       string `json:"phone"`
 	NodeID      string `json:"nodeId"`
+
+	// Clinic flow (service/bundle + slot + deposit)
+	ItemType      string `json:"itemType,omitempty"`
+	ItemID        string `json:"itemId,omitempty"`
+	ItemName      string `json:"itemName,omitempty"`
+	Page          int    `json:"page,omitempty"`
+	ReservationID string `json:"reservationId,omitempty"`
 }
 
 // FlowSession tracks which node a conversation is currently at

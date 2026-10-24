@@ -84,6 +84,11 @@ func ProcessIncomingMessage(ctx context.Context, msg *queue.IncomingMessage, lin
 		flowHandled = greetingService.HandleFlowReply(msg.LineAccountID, msg.LineUserID, conversation.ID, msg.Content)
 	}
 
+	// A slip image for a pending deposit is verified (Slip2Go) and answered here
+	if greetingService != nil && msg.Platform == "line" && !msg.IsGroup && msg.Content == "[Image]" && msg.ImageURL != "" {
+		flowHandled = greetingService.HandleSlipImage("line", msg.LineAccountID, msg.LineUserID, conversation.ID, msg.ImageURL)
+	}
+
 	// Send greeting message — for new conversations OR returning customers past cooldown
 	// Skip if flow already handled this message (customer replied to a quick reply / imagemap)
 	// SendGreeting internally checks cooldown_minutes to decide whether to send

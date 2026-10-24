@@ -16,7 +16,9 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/aiknowledge"
 	"github.com/ronnakrit/chat-api/internal/modules/appointment"
 	"github.com/ronnakrit/chat-api/internal/modules/booking"
+	"github.com/ronnakrit/chat-api/internal/modules/clinicbooking"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/facebook"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/instagram"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/line"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/telegram"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/waha"
@@ -45,6 +47,8 @@ type Service struct {
 	openaiApiKey       string
 	bookingService     *booking.Service
 	appointmentService *appointment.Service
+	clinicBooking      *clinicbooking.Service
+	instagramRepo      *instagram.Repository
 	spaBookingService  *spabooking.Service
 }
 
@@ -202,6 +206,14 @@ func (s *Service) SetBookingService(svc *booking.Service) {
 
 func (s *Service) SetAppointmentService(svc *appointment.Service) {
 	s.appointmentService = svc
+}
+
+func (s *Service) SetClinicBookingService(svc *clinicbooking.Service) {
+	s.clinicBooking = svc
+}
+
+func (s *Service) SetInstagramRepository(repo *instagram.Repository) {
+	s.instagramRepo = repo
 }
 
 func (s *Service) SetSpaBookingService(svc *spabooking.Service) {
@@ -1219,6 +1231,12 @@ func (s *Service) handleBookingNode(sender MessageSender, customerID, conversati
 
 	tenantID := sender.TenantID()
 	loc, _ := time.LoadLocation("Asia/Bangkok")
+
+	// Clinic bookings pick a service/bundle, a free slot and pay a deposit (see clinic_flow.go).
+	if node.BookingType != "spa_booking" && s.clinicBooking != nil {
+		s.handleClinicBookingNode(sender, customerID, conversationID, messageText, node, session)
+		return
+	}
 
 	// Initialize or load booking context
 	bc := &BookingContext{BookingType: node.BookingType, NodeID: node.ID}

@@ -14,7 +14,14 @@ type WebhookHandler struct {
 	repo *Repository
 	hub  *realtime.Hub
 	r2   *storage.R2Storage
+
+	slipHook SlipHookFunc
 }
+
+// SlipHookFunc verifies an image as a payment slip; true when it answered the customer.
+type SlipHookFunc func(accountID, senderID, conversationID, imageURL string) bool
+
+func (h *WebhookHandler) SetSlipHook(fn SlipHookFunc) { h.slipHook = fn }
 
 func NewWebhookHandler(repo *Repository, hub *realtime.Hub, r2 *storage.R2Storage) *WebhookHandler {
 	return &WebhookHandler{
@@ -38,8 +45,14 @@ type WebhookEvent struct {
 			} `json:"recipient"`
 			Timestamp int64 `json:"timestamp"`
 			Message   *struct {
-				Mid  string `json:"mid"`
-				Text string `json:"text"`
+				Mid         string `json:"mid"`
+				Text        string `json:"text"`
+				Attachments []struct {
+					Type    string `json:"type"`
+					Payload struct {
+						URL string `json:"url"`
+					} `json:"payload"`
+				} `json:"attachments"`
 			} `json:"message,omitempty"`
 		} `json:"messaging"`
 	} `json:"entry"`
@@ -84,8 +97,14 @@ func (h *WebhookHandler) handleMessage(instagramAccountID string, messaging stru
 	} `json:"recipient"`
 	Timestamp int64 `json:"timestamp"`
 	Message   *struct {
-		Mid  string `json:"mid"`
-		Text string `json:"text"`
+		Mid         string `json:"mid"`
+		Text        string `json:"text"`
+		Attachments []struct {
+			Type    string `json:"type"`
+			Payload struct {
+				URL string `json:"url"`
+			} `json:"payload"`
+		} `json:"attachments"`
 	} `json:"message,omitempty"`
 }) {
 	senderID := messaging.Sender.ID
@@ -121,11 +140,27 @@ func (h *WebhookHandler) handleMessage(instagramAccountID string, messaging stru
 		return
 	}
 
+	content := messaging.Message.Text
+	var imageURL string
+	for _, a := range messaging.Message.Attachments {
+		if a.Type == "image" && a.Payload.URL != "" {
+			imageURL = a.Payload.URL
+			if content == "" {
+				content = "[Image]"
+			}
+			break
+		}
+	}
+	if content == "" {
+		return
+	}
+
 	// Save message
 	msg := &Message{
 		ConversationID: conv.ID,
 		Sender:         "customer",
-		Content:        messaging.Message.Text,
+		Content:        content,
+		ImageURL:       imageURL,
 		Timestamp:      time.Unix(messaging.Timestamp/1000, 0),
 		Status:         "delivered",
 	}
@@ -136,7 +171,7 @@ func (h *WebhookHandler) handleMessage(instagramAccountID string, messaging stru
 	}
 
 	// Update last message
-	if err := h.repo.UpdateLastMessage(conv.ID, messaging.Message.Text); err != nil {
+	if err := h.repo.UpdateLastMessage(conv.ID, content); err != nil {
 		log.Printf("Instagram webhook: failed to update last message: %v", err)
 	}
 
@@ -159,11 +194,16 @@ func (h *WebhookHandler) handleMessage(instagramAccountID string, messaging stru
 					"customerName":       customerName,
 					"instagramAccountId": account.ID,
 					"platform":           "instagram",
-					"lastMessage":        messaging.Message.Text,
+					"lastMessage":        content,
 					"lastMessageAt":      msg.Timestamp,
 				},
 			},
 		})
+	}
+
+	// A slip image for a pending deposit is verified (Slip2Go) and answered
+	if h.slipHook != nil && imageURL != "" {
+		h.slipHook(account.ID, senderID, conv.ID, imageURL)
 	}
 
 	log.Printf("Instagram webhook: processed message from %s in conversation %s", senderID, conv.ID)

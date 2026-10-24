@@ -14,6 +14,7 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/booking"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/line"
 	"github.com/ronnakrit/chat-api/internal/modules/clinic"
+	"github.com/ronnakrit/chat-api/internal/modules/clinicbooking"
 	"github.com/ronnakrit/chat-api/internal/modules/clinicservice"
 	"github.com/ronnakrit/chat-api/internal/modules/consentform"
 	"github.com/ronnakrit/chat-api/internal/modules/doctor"
@@ -150,6 +151,17 @@ func setupClinicRoutes(ctx context.Context, api fiber.Router, inboxGroup fiber.R
 	appointmentNotifySvc := appointment.NewNotificationService(db, deps.BookingService, deps.LineService, deps.MessageRepo, deps.Hub)
 	appointmentService.SetNotificationService(appointmentNotifySvc)
 	deps.GreetingService.SetAppointmentService(appointmentService)
+
+	// Slot capacity / deposit settings and the bot's slot + deposit booking engine
+	clinicBookingService := clinicbooking.NewService(clinicbooking.NewRepository(db), appointmentService)
+	deps.GreetingService.SetClinicBookingService(clinicBookingService)
+	clinicBookingHandler := clinicbooking.NewHandler(clinicBookingService)
+	clinicBookingGroup := api.Group("/clinic-booking", middleware.Protected(cfg.JWTSecret))
+	clinicBookingGroup.Get("/settings", clinicBookingHandler.GetSettings)
+	clinicBookingGroup.Put("/settings", clinicBookingHandler.SaveSettings)
+	clinicBookingGroup.Get("/items", clinicBookingHandler.ListItems)
+	clinicBookingGroup.Put("/items/:type/:id", clinicBookingHandler.SaveItemConfig)
+	clinicBookingGroup.Get("/reservations", clinicBookingHandler.ListReservations)
 
 	appointmentGroup := api.Group("/appointments", middleware.Protected(cfg.JWTSecret), middleware.DoctorScope(db))
 	appointmentGroup.Get("/", appointmentHandler.List)

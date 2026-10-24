@@ -27,7 +27,13 @@ type WebhookHandler struct {
 	botAutoReply BotAutoReplyFunc
 	greetingFlow GreetingFlowFunc
 	greetingSend GreetingSendFunc
+	slipHook     SlipHookFunc
 }
+
+// SlipHookFunc verifies an image as a payment slip; true when it answered the customer.
+type SlipHookFunc func(pageID, senderID, conversationID, imageURL string) bool
+
+func (h *WebhookHandler) SetSlipHook(fn SlipHookFunc) { h.slipHook = fn }
 
 func NewWebhookHandler(repo *Repository, hub *realtime.Hub, r2 *storage.R2Storage) *WebhookHandler {
 	return &WebhookHandler{
@@ -223,6 +229,9 @@ func (h *WebhookHandler) Handle(c *fiber.Ctx) error {
 				flowHandled := false
 				if h.greetingFlow != nil && messageText != "" && messageText != "[Image]" && messageText != "[Sticker]" {
 					flowHandled = h.greetingFlow(page.ID, senderID, conv.ID, messageText)
+				}
+				if h.slipHook != nil && imageURL != "" {
+					flowHandled = h.slipHook(page.ID, senderID, conv.ID, imageURL)
 				}
 
 				// Greeting message for new conversations / past cooldown (checked internally)

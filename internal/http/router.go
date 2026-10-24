@@ -670,6 +670,7 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	greetingService.SetAIKnowledgeService(aiKnowledgeService, cfg.OpenAIAPIKey)
 	greetingService.SetBookingService(bookingService)
 	greetingService.SetFacebookRepository(facebookRepo)
+	greetingService.SetInstagramRepository(instagramRepo)
 	greetingService.SetWhatsappRepository(whatsappRepo)
 	greetingService.SetWahaChannel(wahaRepo, wahaService)
 	greetingService.SetTelegramChannel(telegramRepo, telegramService.GetManager())
@@ -677,6 +678,12 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 
 	// Wire per-channel webhook greeting hooks
 	facebookWebhook.SetGreetingHooks(greetingService.HandleFlowReplyForFacebook, greetingService.SendGreetingForFacebook)
+	facebookWebhook.SetSlipHook(func(pageID, senderID, conversationID, imageURL string) bool {
+		return greetingService.HandleSlipImage("facebook", pageID, senderID, conversationID, imageURL)
+	})
+	instagramWebhook.SetSlipHook(func(accountID, senderID, conversationID, imageURL string) bool {
+		return greetingService.HandleSlipImage("instagram", accountID, senderID, conversationID, imageURL)
+	})
 	whatsappWebhook.SetGreetingHooks(greetingService.HandleFlowReplyForWhatsapp, greetingService.SendGreetingForWhatsapp)
 	wahaWebhook.SetGreetingHooks(greetingService.HandleFlowReplyForWaha, greetingService.SendGreetingForWaha)
 	telegramWebhook.SetGreetingHooks(greetingService.HandleFlowReplyForTelegram, greetingService.SendGreetingForTelegram)

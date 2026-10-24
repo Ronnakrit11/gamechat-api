@@ -11,7 +11,7 @@ type menuRule struct {
 }
 
 var (
-	clinicMenus   = []string{"/clinic", "/clinics", "/patients", "/appointments", "/doctors", "/examination-rooms", "/clinic-services", "/medications", "/opd-visits", "/form-settings"}
+	clinicMenus   = []string{"/clinic", "/clinics", "/patients", "/appointments", "/doctors", "/examination-rooms", "/clinic-services", "/booking-settings", "/medications", "/opd-visits", "/form-settings"}
 	ttmMenus      = []string{"/ttm-records", "/ttm-treatments", "/ttm-formulas", "/ttm-packages", "/ttm-appointments", "/ttm-assessments"}
 	spaMenus      = []string{"/spa-branches", "/spa-dashboard", "/spa-bookings", "/therapists", "/spa-services", "/spa-rooms", "/spa-billing", "/spa-memberships", "/spa-reviews"}
 	businessMenus = []string{"/packages", "/products", "/documents"}
@@ -39,6 +39,7 @@ var menuRules = []menuRule{
 	{"clinics", clinicMenus},
 	{"doctors", clinicMenus},
 	{"clinic-services", clinicMenus},
+	{"clinic-booking", clinicMenus},
 	{"examination-rooms", clinicMenus},
 	{"appointments", clinicMenus},
 	{"treatments", clinicMenus},
