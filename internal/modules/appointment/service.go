@@ -28,6 +28,18 @@ func (s *Service) Create(a *Appointment) error {
 	return nil
 }
 
+// CreateConfirmed saves an appointment the customer has already confirmed (e.g. paid the deposit
+// in chat), so it is added to the calendar but no confirm/reject message is sent back to them.
+func (s *Service) CreateConfirmed(a *Appointment) error {
+	if err := s.repo.Create(a); err != nil {
+		return err
+	}
+	if s.notifySvc != nil {
+		go s.notifySvc.CreateCalendarEvent(a.TenantID, a)
+	}
+	return nil
+}
+
 func (s *Service) GetByID(tenantID, id string) (*Appointment, error) {
 	return s.repo.GetByID(tenantID, id)
 }

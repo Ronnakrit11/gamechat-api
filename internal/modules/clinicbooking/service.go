@@ -306,7 +306,7 @@ func (s *Service) ProcessSlip(ctx context.Context, conversationID, imageURL stri
 	}
 	return fmt.Sprintf("✅ ได้รับมัดจำ %s บาทเรียบร้อย ยืนยันคิวแล้วค่ะ\n\n📋 %s\n📅 %s\n🕐 %s - %s\n👤 %s\n\nแล้วพบกันนะคะ 💖",
 		fmtMoney(result.Amount), res.ItemName, res.SlotDate,
-		res.StartTime.In(bangkok).Format("15:04"), res.EndTime.In(bangkok).Format("15:04"), res.CustomerName), true, false
+		res.StartTime.In(bangkok).Format("15:04"), res.EndTime.In(bangkok).Format("15:04"), res.CustomerName), true, true
 }
 
 // createAppointment logs the confirmed slot into the clinic's appointment book.
@@ -317,14 +317,14 @@ func (s *Service) createAppointment(res *Reservation) string {
 	a := &appointment.Appointment{
 		TenantID: res.TenantID, ConversationID: res.ConversationID,
 		AppointmentDate: res.SlotDate, StartTime: res.StartTime, EndTime: res.EndTime,
-		Status: "scheduled", PatientName: res.CustomerName,
+		Status: "confirmed", PatientName: res.CustomerName,
 		Notes: fmt.Sprintf("%s: %s\nโทร: %s\nมัดจำ: %s บาท (%s)", map[string]string{ItemService: "บริการ", ItemBundle: "คอร์ส"}[res.ItemType],
 			res.ItemName, res.CustomerPhone, fmtMoney(res.DepositAmount), res.Channel),
 	}
 	if res.ItemType == ItemService {
 		a.ServiceID = res.ItemID
 	}
-	if err := s.appointment.Create(a); err != nil {
+	if err := s.appointment.CreateConfirmed(a); err != nil {
 		log.Printf("[ClinicBooking] failed to create appointment for reservation %s: %v", res.ID, err)
 		return ""
 	}
