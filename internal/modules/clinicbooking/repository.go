@@ -70,6 +70,7 @@ func (r *Repository) ensureSchema() {
 			appointment_id TEXT NOT NULL DEFAULT '',
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
+		`ALTER TABLE clinic_booking_settings ADD COLUMN IF NOT EXISTS promptpay_qr_url TEXT NOT NULL DEFAULT ''`,
 		`CREATE INDEX IF NOT EXISTS idx_slot_res_lookup ON slot_reservations(tenant_id, item_type, item_id, slot_date)`,
 		`CREATE INDEX IF NOT EXISTS idx_slot_res_conv ON slot_reservations(conversation_id, status)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_slot_res_slip_ref ON slot_reservations(tenant_id, slip_trans_ref) WHERE slip_trans_ref <> ''`,
@@ -84,10 +85,10 @@ func (r *Repository) GetSettings(tenantID string) (*Settings, error) {
 	var closed string
 	err := r.db.DB.QueryRow(`
 		SELECT open_time, close_time, closed_weekdays, slot_step_minutes, advance_days, hold_minutes,
-			slip2go_secret, slip2go_base_url, receiver_account_type, receiver_account_number, payment_instructions, updated_at
+			slip2go_secret, slip2go_base_url, receiver_account_type, receiver_account_number, payment_instructions, promptpay_qr_url, updated_at
 		FROM clinic_booking_settings WHERE tenant_id = $1::uuid`, tenantID).Scan(
 		&s.OpenTime, &s.CloseTime, &closed, &s.SlotStepMinutes, &s.AdvanceDays, &s.HoldMinutes,
-		&s.Slip2GoSecret, &s.Slip2GoBaseURL, &s.ReceiverAccountType, &s.ReceiverAccountNumber, &s.PaymentInstructions, &s.UpdatedAt)
+		&s.Slip2GoSecret, &s.Slip2GoBaseURL, &s.ReceiverAccountType, &s.ReceiverAccountNumber, &s.PaymentInstructions, &s.PromptPayQRURL, &s.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return defaultSettings(tenantID), nil
 	}
@@ -110,12 +111,12 @@ func (r *Repository) SaveSettings(s *Settings) error {
 	}
 	_, err := r.db.DB.Exec(`
 		INSERT INTO clinic_booking_settings (tenant_id, open_time, close_time, closed_weekdays, slot_step_minutes, advance_days, hold_minutes,
-			slip2go_secret, slip2go_base_url, receiver_account_type, receiver_account_number, payment_instructions, updated_at)
-		VALUES ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW())
+			slip2go_secret, slip2go_base_url, receiver_account_type, receiver_account_number, payment_instructions, promptpay_qr_url, updated_at)
+		VALUES ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW())
 		ON CONFLICT (tenant_id) DO UPDATE SET open_time=$2, close_time=$3, closed_weekdays=$4, slot_step_minutes=$5, advance_days=$6, hold_minutes=$7,
-			slip2go_secret=$8, slip2go_base_url=$9, receiver_account_type=$10, receiver_account_number=$11, payment_instructions=$12, updated_at=NOW()`,
+			slip2go_secret=$8, slip2go_base_url=$9, receiver_account_type=$10, receiver_account_number=$11, payment_instructions=$12, promptpay_qr_url=$13, updated_at=NOW()`,
 		s.TenantID, s.OpenTime, s.CloseTime, strings.Join(closed, ","), s.SlotStepMinutes, s.AdvanceDays, s.HoldMinutes,
-		s.Slip2GoSecret, s.Slip2GoBaseURL, s.ReceiverAccountType, s.ReceiverAccountNumber, s.PaymentInstructions)
+		s.Slip2GoSecret, s.Slip2GoBaseURL, s.ReceiverAccountType, s.ReceiverAccountNumber, s.PaymentInstructions, s.PromptPayQRURL)
 	return err
 }
 

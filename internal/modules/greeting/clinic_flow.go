@@ -359,6 +359,11 @@ func (s *Service) handleClinicBookingNode(sender MessageSender, customerID, conv
 		bc.Step = "await_slip"
 		save()
 		reply("📌 สรุปการจอง\n"+summary+"\n\n"+s.clinicBooking.PaymentInstructions(tenantID, res), nil)
+		if qr := s.clinicBooking.PromptPayQRURL(tenantID); qr != "" {
+			if err := sender.SendImage(customerID, qr); err != nil {
+				log.Printf("[ClinicFlow] failed to send PromptPay QR: %v", err)
+			}
+		}
 
 	case "await_slip":
 		res, err := s.clinicBooking.GetReservation(bc.ReservationID)

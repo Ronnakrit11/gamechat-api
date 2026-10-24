@@ -221,6 +221,15 @@ func (s *Service) Cancel(reservationID string) error {
 	return s.repo.SetStatus(reservationID, StatusCancelled)
 }
 
+// PromptPayQRURL returns the clinic's uploaded PromptPay QR image ("" when none).
+func (s *Service) PromptPayQRURL(tenantID string) string {
+	st, err := s.repo.GetSettings(tenantID)
+	if err != nil {
+		return ""
+	}
+	return st.PromptPayQRURL
+}
+
 // PaymentInstructions builds the text telling the customer where to pay the deposit.
 func (s *Service) PaymentInstructions(tenantID string, res *Reservation) string {
 	st, _ := s.repo.GetSettings(tenantID)
