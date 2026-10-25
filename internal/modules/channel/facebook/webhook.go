@@ -28,10 +28,16 @@ type WebhookHandler struct {
 	greetingFlow GreetingFlowFunc
 	greetingSend GreetingSendFunc
 	slipHook     SlipHookFunc
+
+	// instagramFallback receives Instagram events that Meta delivers to the Facebook callback URL
+	// (Instagram messaging via Facebook Login is subscribed through the Page).
+	instagramFallback fiber.Handler
 }
 
 // SlipHookFunc verifies an image as a payment slip; true when it answered the customer.
 type SlipHookFunc func(pageID, senderID, conversationID, imageURL string) bool
+
+func (h *WebhookHandler) SetInstagramFallback(fn fiber.Handler) { h.instagramFallback = fn }
 
 func (h *WebhookHandler) SetSlipHook(fn SlipHookFunc) { h.slipHook = fn }
 
@@ -97,6 +103,10 @@ func (h *WebhookHandler) Handle(c *fiber.Ctx) error {
 		return c.SendStatus(fiber.StatusOK)
 	}
 
+	if event.Object == "instagram" && h.instagramFallback != nil {
+		log.Printf("Facebook webhook: forwarding Instagram event to the Instagram handler")
+		return h.instagramFallback(c)
+	}
 	if event.Object != "page" {
 		log.Printf("Facebook webhook: unexpected object type: %s", event.Object)
 		return c.SendStatus(fiber.StatusOK)
@@ -108,6 +118,10 @@ func (h *WebhookHandler) Handle(c *fiber.Ctx) error {
 		page, err := h.repo.GetByPageID(pageID)
 		if err != nil {
 			log.Printf("Facebook webhook: page not found for ID %s: %v", pageID, err)
+			// The entry may be an Instagram professional account ID rather than a Page ID.
+			if h.instagramFallback != nil {
+				return h.instagramFallback(c)
+			}
 			continue
 		}
 

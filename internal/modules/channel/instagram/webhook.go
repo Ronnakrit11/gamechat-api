@@ -71,9 +71,10 @@ func (h *WebhookHandler) Handle(c *fiber.Ctx) error {
 		return c.SendStatus(fiber.StatusBadRequest)
 	}
 
-	log.Printf("Instagram webhook: received event for object: %s", event.Object)
+	log.Printf("Instagram webhook: received event for object: %s, body: %s", event.Object, string(c.Body()))
 
-	if event.Object != "instagram" {
+	// Instagram events can arrive tagged "instagram" or, when routed through the Page, "page".
+	if event.Object != "instagram" && event.Object != "page" {
 		return c.SendStatus(fiber.StatusOK)
 	}
 

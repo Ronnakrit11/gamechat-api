@@ -681,6 +681,7 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	facebookWebhook.SetSlipHook(func(pageID, senderID, conversationID, imageURL string) bool {
 		return greetingService.HandleSlipImage("facebook", pageID, senderID, conversationID, imageURL)
 	})
+	facebookWebhook.SetInstagramFallback(instagramWebhook.Handle)
 	instagramWebhook.SetSlipHook(func(accountID, senderID, conversationID, imageURL string) bool {
 		return greetingService.HandleSlipImage("instagram", accountID, senderID, conversationID, imageURL)
 	})
