@@ -13,30 +13,32 @@ func NewHandler(service *Service) *Handler {
 }
 
 type CreateRequest struct {
-	ChannelType       string   `json:"channelType"`
-	LineAccountID     string   `json:"lineAccountId"`
-	FacebookPageID    string   `json:"facebookPageId"`
-	WhatsappAccountID string   `json:"whatsappAccountId"`
-	WahaAccountID     string   `json:"wahaAccountId"`
-	TelegramAccountID string   `json:"telegramAccountId"`
-	MessageText       string   `json:"messageText"`
-	ImageURL          string   `json:"imageUrl"`
-	QuickReplies      []string `json:"quickReplies"`
-	CooldownMinutes   int      `json:"cooldownMinutes"`
+	ChannelType        string   `json:"channelType"`
+	LineAccountID      string   `json:"lineAccountId"`
+	FacebookPageID     string   `json:"facebookPageId"`
+	WhatsappAccountID  string   `json:"whatsappAccountId"`
+	WahaAccountID      string   `json:"wahaAccountId"`
+	TelegramAccountID  string   `json:"telegramAccountId"`
+	InstagramAccountID string   `json:"instagramAccountId"`
+	MessageText        string   `json:"messageText"`
+	ImageURL           string   `json:"imageUrl"`
+	QuickReplies       []string `json:"quickReplies"`
+	CooldownMinutes    int      `json:"cooldownMinutes"`
 }
 
 type UpdateRequest struct {
-	ChannelType       string   `json:"channelType"`
-	LineAccountID     string   `json:"lineAccountId"`
-	FacebookPageID    string   `json:"facebookPageId"`
-	WhatsappAccountID string   `json:"whatsappAccountId"`
-	WahaAccountID     string   `json:"wahaAccountId"`
-	TelegramAccountID string   `json:"telegramAccountId"`
-	MessageText       string   `json:"messageText"`
-	ImageURL          string   `json:"imageUrl"`
-	QuickReplies      []string `json:"quickReplies"`
-	IsActive          *bool    `json:"isActive"`
-	CooldownMinutes   *int     `json:"cooldownMinutes"`
+	ChannelType        string   `json:"channelType"`
+	LineAccountID      string   `json:"lineAccountId"`
+	FacebookPageID     string   `json:"facebookPageId"`
+	WhatsappAccountID  string   `json:"whatsappAccountId"`
+	WahaAccountID      string   `json:"wahaAccountId"`
+	TelegramAccountID  string   `json:"telegramAccountId"`
+	InstagramAccountID string   `json:"instagramAccountId"`
+	MessageText        string   `json:"messageText"`
+	ImageURL           string   `json:"imageUrl"`
+	QuickReplies       []string `json:"quickReplies"`
+	IsActive           *bool    `json:"isActive"`
+	CooldownMinutes    *int     `json:"cooldownMinutes"`
 }
 
 func (h *Handler) List(c *fiber.Ctx) error {
@@ -77,20 +79,24 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 	if req.ChannelType == "telegram" && req.TelegramAccountID == "" {
 		return c.Status(400).JSON(fiber.Map{"message": "telegramAccountId is required for Telegram channel"})
 	}
+	if req.ChannelType == "instagram" && req.InstagramAccountID == "" {
+		return c.Status(400).JSON(fiber.Map{"message": "instagramAccountId is required for Instagram channel"})
+	}
 
 	g := &GreetingMessage{
-		TenantID:          tenantID,
-		ChannelType:       req.ChannelType,
-		LineAccountID:     req.LineAccountID,
-		FacebookPageID:    req.FacebookPageID,
-		WhatsappAccountID: req.WhatsappAccountID,
-		WahaAccountID:     req.WahaAccountID,
-		TelegramAccountID: req.TelegramAccountID,
-		MessageText:       req.MessageText,
-		ImageURL:          req.ImageURL,
-		QuickReplies:      QuickReplies(req.QuickReplies),
-		IsActive:          true,
-		CooldownMinutes:   req.CooldownMinutes,
+		TenantID:           tenantID,
+		ChannelType:        req.ChannelType,
+		LineAccountID:      req.LineAccountID,
+		FacebookPageID:     req.FacebookPageID,
+		WhatsappAccountID:  req.WhatsappAccountID,
+		WahaAccountID:      req.WahaAccountID,
+		TelegramAccountID:  req.TelegramAccountID,
+		InstagramAccountID: req.InstagramAccountID,
+		MessageText:        req.MessageText,
+		ImageURL:           req.ImageURL,
+		QuickReplies:       QuickReplies(req.QuickReplies),
+		IsActive:           true,
+		CooldownMinutes:    req.CooldownMinutes,
 	}
 
 	created, err := h.service.Create(g)
@@ -133,6 +139,9 @@ func (h *Handler) Update(c *fiber.Ctx) error {
 	if req.TelegramAccountID != "" {
 		existing.TelegramAccountID = req.TelegramAccountID
 	}
+	if req.InstagramAccountID != "" {
+		existing.InstagramAccountID = req.InstagramAccountID
+	}
 	if req.MessageText != "" {
 		existing.MessageText = req.MessageText
 	}
@@ -166,12 +175,13 @@ func (h *Handler) Delete(c *fiber.Ctx) error {
 
 // Clone handler — clone greeting + all flow nodes
 type CloneRequest struct {
-	ChannelType       string `json:"channelType"`
-	LineAccountID     string `json:"lineAccountId"`
-	FacebookPageID    string `json:"facebookPageId"`
-	WhatsappAccountID string `json:"whatsappAccountId"`
-	WahaAccountID     string `json:"wahaAccountId"`
-	TelegramAccountID string `json:"telegramAccountId"`
+	ChannelType        string `json:"channelType"`
+	LineAccountID      string `json:"lineAccountId"`
+	FacebookPageID     string `json:"facebookPageId"`
+	WhatsappAccountID  string `json:"whatsappAccountId"`
+	WahaAccountID      string `json:"wahaAccountId"`
+	TelegramAccountID  string `json:"telegramAccountId"`
+	InstagramAccountID string `json:"instagramAccountId"`
 }
 
 func (h *Handler) Clone(c *fiber.Ctx) error {
@@ -184,12 +194,13 @@ func (h *Handler) Clone(c *fiber.Ctx) error {
 	}
 
 	cloned, err := h.service.Clone(tenantID, id, CloneTarget{
-		ChannelType:       req.ChannelType,
-		LineAccountID:     req.LineAccountID,
-		FacebookPageID:    req.FacebookPageID,
-		WhatsappAccountID: req.WhatsappAccountID,
-		WahaAccountID:     req.WahaAccountID,
-		TelegramAccountID: req.TelegramAccountID,
+		ChannelType:        req.ChannelType,
+		LineAccountID:      req.LineAccountID,
+		FacebookPageID:     req.FacebookPageID,
+		WhatsappAccountID:  req.WhatsappAccountID,
+		WahaAccountID:      req.WahaAccountID,
+		TelegramAccountID:  req.TelegramAccountID,
+		InstagramAccountID: req.InstagramAccountID,
 	})
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"message": "Failed to clone", "error": err.Error()})

@@ -20,6 +20,20 @@ type WebhookHandler struct {
 	r2   *storage.R2Storage
 
 	slipHook SlipHookFunc
+
+	greetingFlow GreetingFlowFunc
+	greetingSend GreetingSendFunc
+}
+
+// GreetingFlowFunc matches an incoming message against the account's greeting flow.
+type GreetingFlowFunc func(accountID, senderID, conversationID, messageText string) bool
+
+// GreetingSendFunc sends the greeting for new conversations (cooldown checked internally).
+type GreetingSendFunc func(accountID, senderID, conversationID string) error
+
+func (h *WebhookHandler) SetGreetingHooks(flowFn GreetingFlowFunc, sendFn GreetingSendFunc) {
+	h.greetingFlow = flowFn
+	h.greetingSend = sendFn
 }
 
 // SlipHookFunc verifies an image as a payment slip; true when it answered the customer.
@@ -213,9 +227,20 @@ func (h *WebhookHandler) handleMessage(instagramAccountID string, messaging stru
 		})
 	}
 
-	// A slip image for a pending deposit is verified (Slip2Go) and answered
+	// Booking-flow slip image, flow reply, or greeting (same order as the other channels)
+	flowHandled := false
 	if h.slipHook != nil && imageURL != "" {
-		h.slipHook(account.ID, senderID, conv.ID, imageURL)
+		flowHandled = h.slipHook(account.ID, senderID, conv.ID, imageURL)
+	}
+	if !flowHandled && h.greetingFlow != nil && imageURL == "" && content != "" {
+		flowHandled = h.greetingFlow(account.ID, senderID, conv.ID, content)
+	}
+	if !flowHandled && h.greetingSend != nil {
+		go func() {
+			if err := h.greetingSend(account.ID, senderID, conv.ID); err != nil {
+				log.Printf("[Greeting] Failed to send Instagram greeting for conversation %s: %v", conv.ID, err)
+			}
+		}()
 	}
 
 	log.Printf("Instagram webhook: processed message from %s in conversation %s", senderID, conv.ID)

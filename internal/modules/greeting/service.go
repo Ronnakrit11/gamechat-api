@@ -16,13 +16,13 @@ import (
 	"github.com/ronnakrit/chat-api/internal/modules/aiknowledge"
 	"github.com/ronnakrit/chat-api/internal/modules/appointment"
 	"github.com/ronnakrit/chat-api/internal/modules/booking"
-	"github.com/ronnakrit/chat-api/internal/modules/clinicbooking"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/facebook"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/instagram"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/line"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/telegram"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/waha"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/whatsapp"
+	"github.com/ronnakrit/chat-api/internal/modules/clinicbooking"
 	"github.com/ronnakrit/chat-api/internal/modules/message"
 	"github.com/ronnakrit/chat-api/internal/modules/spabooking"
 	"github.com/ronnakrit/chat-api/internal/modules/telegramnotify"
@@ -286,12 +286,13 @@ func (s *Service) Delete(tenantID, id string) error {
 
 // Clone duplicates a greeting message and all its flow nodes to a new (or same) channel account.
 type CloneTarget struct {
-	ChannelType       string
-	LineAccountID     string
-	FacebookPageID    string
-	WhatsappAccountID string
-	WahaAccountID     string
-	TelegramAccountID string
+	ChannelType        string
+	LineAccountID      string
+	FacebookPageID     string
+	WhatsappAccountID  string
+	WahaAccountID      string
+	TelegramAccountID  string
+	InstagramAccountID string
 }
 
 func (s *Service) Clone(tenantID, sourceID string, target CloneTarget) (*GreetingMessage, error) {
@@ -308,17 +309,18 @@ func (s *Service) Clone(tenantID, sourceID string, target CloneTarget) (*Greetin
 
 	// Create new greeting
 	newG := &GreetingMessage{
-		TenantID:          tenantID,
-		ChannelType:       channelType,
-		LineAccountID:     target.LineAccountID,
-		FacebookPageID:    target.FacebookPageID,
-		WhatsappAccountID: target.WhatsappAccountID,
-		WahaAccountID:     target.WahaAccountID,
-		TelegramAccountID: target.TelegramAccountID,
-		MessageText:       src.MessageText,
-		ImageURL:          src.ImageURL,
-		QuickReplies:      src.QuickReplies,
-		IsActive:          false, // cloned as inactive
+		TenantID:           tenantID,
+		ChannelType:        channelType,
+		LineAccountID:      target.LineAccountID,
+		FacebookPageID:     target.FacebookPageID,
+		WhatsappAccountID:  target.WhatsappAccountID,
+		WahaAccountID:      target.WahaAccountID,
+		TelegramAccountID:  target.TelegramAccountID,
+		InstagramAccountID: target.InstagramAccountID,
+		MessageText:        src.MessageText,
+		ImageURL:           src.ImageURL,
+		QuickReplies:       src.QuickReplies,
+		IsActive:           false, // cloned as inactive
 	}
 	switch channelType {
 	case "line":
@@ -341,7 +343,15 @@ func (s *Service) Clone(tenantID, sourceID string, target CloneTarget) (*Greetin
 		if newG.TelegramAccountID == "" {
 			newG.TelegramAccountID = src.TelegramAccountID
 		}
-		newG.LineAccountID, newG.FacebookPageID, newG.WhatsappAccountID, newG.WahaAccountID = "", "", "", ""
+		newG.LineAccountID, newG.FacebookPageID, newG.WhatsappAccountID, newG.WahaAccountID, newG.InstagramAccountID = "", "", "", "", ""
+	case "instagram":
+		if newG.InstagramAccountID == "" {
+			newG.InstagramAccountID = src.InstagramAccountID
+		}
+		newG.LineAccountID, newG.FacebookPageID, newG.WhatsappAccountID, newG.WahaAccountID, newG.TelegramAccountID = "", "", "", "", ""
+	}
+	if channelType != "instagram" {
+		newG.InstagramAccountID = ""
 	}
 	newG.ID = uuid.New().String()
 	if err := s.repo.Create(newG); err != nil {
@@ -411,6 +421,24 @@ func (s *Service) SendGreetingForFacebook(pageID, senderID, conversationID strin
 	}
 	sender := &facebookSender{client: facebook.NewClient(page.PageAccessToken, page.PageID), page: page}
 	return s.sendGreetingInternal(sender, pageID, senderID, conversationID)
+}
+
+// SendGreetingForInstagram sends the greeting message to a new customer via Instagram DM.
+func (s *Service) SendGreetingForInstagram(accountID, senderID, conversationID string) error {
+	sender := s.instagramSender(accountID)
+	if sender == nil {
+		return nil
+	}
+	return s.sendGreetingInternal(sender, accountID, senderID, conversationID)
+}
+
+// HandleFlowReplyForInstagram checks if an incoming Instagram message matches a flow node trigger.
+func (s *Service) HandleFlowReplyForInstagram(accountID, senderID, conversationID, messageText string) bool {
+	sender := s.instagramSender(accountID)
+	if sender == nil {
+		return false
+	}
+	return s.handleFlowReplyInternal(sender, senderID, conversationID, messageText)
 }
 
 // SendGreetingForWhatsapp sends the greeting message to a new customer via WhatsApp.
@@ -960,6 +988,8 @@ func channelAccountID(sender MessageSender) string {
 	case *wahaSender:
 		return s.account.ID
 	case *telegramSender:
+		return s.account.ID
+	case *igSender:
 		return s.account.ID
 	}
 	return ""

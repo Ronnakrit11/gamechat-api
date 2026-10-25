@@ -38,26 +38,28 @@ func (q *QuickReplies) Scan(src interface{}) error {
 }
 
 type GreetingMessage struct {
-	ID                  string       `json:"id"`
-	TenantID            string       `json:"tenantId"`
-	ChannelType         string       `json:"channelType"` // "line" | "facebook" | "whatsapp" | "telegram"
-	LineAccountID       string       `json:"lineAccountId,omitempty"`
-	LineAccountName     string       `json:"lineAccountName,omitempty"`
-	FacebookPageID      string       `json:"facebookPageId,omitempty"`
-	FacebookPageName    string       `json:"facebookPageName,omitempty"`
-	WhatsappAccountID   string       `json:"whatsappAccountId,omitempty"`
-	WhatsappAccountName string       `json:"whatsappAccountName,omitempty"`
-	WahaAccountID       string       `json:"wahaAccountId,omitempty"`
-	WahaAccountName     string       `json:"wahaAccountName,omitempty"`
-	TelegramAccountID   string       `json:"telegramAccountId,omitempty"`
-	TelegramAccountName string       `json:"telegramAccountName,omitempty"`
-	MessageText         string       `json:"messageText"`
-	ImageURL            string       `json:"imageUrl,omitempty"`
-	QuickReplies        QuickReplies `json:"quickReplies"`
-	IsActive            bool         `json:"isActive"`
-	CooldownMinutes     int          `json:"cooldownMinutes"`
-	CreatedAt           time.Time    `json:"createdAt"`
-	UpdatedAt           time.Time    `json:"updatedAt"`
+	ID                   string       `json:"id"`
+	TenantID             string       `json:"tenantId"`
+	ChannelType          string       `json:"channelType"` // "line" | "facebook" | "instagram" | "whatsapp" | "telegram"
+	LineAccountID        string       `json:"lineAccountId,omitempty"`
+	LineAccountName      string       `json:"lineAccountName,omitempty"`
+	FacebookPageID       string       `json:"facebookPageId,omitempty"`
+	FacebookPageName     string       `json:"facebookPageName,omitempty"`
+	WhatsappAccountID    string       `json:"whatsappAccountId,omitempty"`
+	WhatsappAccountName  string       `json:"whatsappAccountName,omitempty"`
+	WahaAccountID        string       `json:"wahaAccountId,omitempty"`
+	WahaAccountName      string       `json:"wahaAccountName,omitempty"`
+	TelegramAccountID    string       `json:"telegramAccountId,omitempty"`
+	TelegramAccountName  string       `json:"telegramAccountName,omitempty"`
+	InstagramAccountID   string       `json:"instagramAccountId,omitempty"`
+	InstagramAccountName string       `json:"instagramAccountName,omitempty"`
+	MessageText          string       `json:"messageText"`
+	ImageURL             string       `json:"imageUrl,omitempty"`
+	QuickReplies         QuickReplies `json:"quickReplies"`
+	IsActive             bool         `json:"isActive"`
+	CooldownMinutes      int          `json:"cooldownMinutes"`
+	CreatedAt            time.Time    `json:"createdAt"`
+	UpdatedAt            time.Time    `json:"updatedAt"`
 }
 
 // nullIfEmpty converts empty strings to nil for nullable UUID columns
@@ -73,6 +75,9 @@ type Repository struct {
 }
 
 func NewRepository(db *storage.Postgres) *Repository {
+	// Instagram greetings (added after the original channel columns)
+	db.DB.Exec(`ALTER TABLE greeting_messages ADD COLUMN IF NOT EXISTS instagram_account_id UUID REFERENCES instagram_accounts(id) ON DELETE SET NULL`)
+	db.DB.Exec(`CREATE INDEX IF NOT EXISTS idx_greeting_messages_instagram_account ON greeting_messages(instagram_account_id)`)
 	return &Repository{db: db}
 }
 
@@ -81,10 +86,10 @@ func (r *Repository) Create(g *GreetingMessage) error {
 		g.ChannelType = "line"
 	}
 	query := `
-		INSERT INTO greeting_messages (id, tenant_id, channel_type, line_account_id, facebook_page_id, whatsapp_account_id, waha_account_id, telegram_account_id, message_text, image_url, quick_replies, is_active, cooldown_minutes)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		INSERT INTO greeting_messages (id, tenant_id, channel_type, line_account_id, facebook_page_id, whatsapp_account_id, waha_account_id, telegram_account_id, instagram_account_id, message_text, image_url, quick_replies, is_active, cooldown_minutes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 	`
-	_, err := r.db.DB.Exec(query, g.ID, g.TenantID, g.ChannelType, nullIfEmpty(g.LineAccountID), nullIfEmpty(g.FacebookPageID), nullIfEmpty(g.WhatsappAccountID), nullIfEmpty(g.WahaAccountID), nullIfEmpty(g.TelegramAccountID), g.MessageText, g.ImageURL, g.QuickReplies, g.IsActive, g.CooldownMinutes)
+	_, err := r.db.DB.Exec(query, g.ID, g.TenantID, g.ChannelType, nullIfEmpty(g.LineAccountID), nullIfEmpty(g.FacebookPageID), nullIfEmpty(g.WhatsappAccountID), nullIfEmpty(g.WahaAccountID), nullIfEmpty(g.TelegramAccountID), nullIfEmpty(g.InstagramAccountID), g.MessageText, g.ImageURL, g.QuickReplies, g.IsActive, g.CooldownMinutes)
 	return err
 }
 
@@ -94,6 +99,7 @@ const selectColumns = `
 	       COALESCE(g.whatsapp_account_id::text, ''), COALESCE(wa.name, ''),
 	       COALESCE(g.waha_account_id::text, ''), COALESCE(wh.name, ''),
 	       COALESCE(g.telegram_account_id::text, ''), COALESCE(tg.name, ''),
+	       COALESCE(g.instagram_account_id::text, ''), COALESCE(ig.name, ''),
 	       g.message_text, COALESCE(g.image_url, ''),
 	       COALESCE(g.quick_replies, '[]'), g.is_active, g.cooldown_minutes, g.created_at, g.updated_at
 	FROM greeting_messages g
@@ -102,6 +108,7 @@ const selectColumns = `
 	LEFT JOIN whatsapp_accounts wa ON g.whatsapp_account_id = wa.id
 	LEFT JOIN waha_accounts wh ON g.waha_account_id = wh.id
 	LEFT JOIN telegram_accounts tg ON g.telegram_account_id = tg.id
+	LEFT JOIN instagram_accounts ig ON g.instagram_account_id = ig.id
 `
 
 func scanGreeting(scan func(dest ...interface{}) error) (*GreetingMessage, error) {
@@ -111,6 +118,7 @@ func scanGreeting(scan func(dest ...interface{}) error) (*GreetingMessage, error
 		&g.WhatsappAccountID, &g.WhatsappAccountName,
 		&g.WahaAccountID, &g.WahaAccountName,
 		&g.TelegramAccountID, &g.TelegramAccountName,
+		&g.InstagramAccountID, &g.InstagramAccountName,
 		&g.MessageText, &g.ImageURL,
 		&g.QuickReplies, &g.IsActive, &g.CooldownMinutes, &g.CreatedAt, &g.UpdatedAt)
 	if err != nil {
@@ -153,10 +161,10 @@ func (r *Repository) Update(g *GreetingMessage) error {
 		g.ChannelType = "line"
 	}
 	query := `
-		UPDATE greeting_messages SET channel_type = $1, line_account_id = $2, facebook_page_id = $3, whatsapp_account_id = $4, waha_account_id = $5, telegram_account_id = $6, message_text = $7, image_url = $8, quick_replies = $9, is_active = $10, cooldown_minutes = $11, updated_at = NOW()
-		WHERE id = $12 AND tenant_id = $13
+		UPDATE greeting_messages SET channel_type = $1, line_account_id = $2, facebook_page_id = $3, whatsapp_account_id = $4, waha_account_id = $5, telegram_account_id = $6, instagram_account_id = $7, message_text = $8, image_url = $9, quick_replies = $10, is_active = $11, cooldown_minutes = $12, updated_at = NOW()
+		WHERE id = $13 AND tenant_id = $14
 	`
-	_, err := r.db.DB.Exec(query, g.ChannelType, nullIfEmpty(g.LineAccountID), nullIfEmpty(g.FacebookPageID), nullIfEmpty(g.WhatsappAccountID), nullIfEmpty(g.WahaAccountID), nullIfEmpty(g.TelegramAccountID), g.MessageText, g.ImageURL, g.QuickReplies, g.IsActive, g.CooldownMinutes, g.ID, g.TenantID)
+	_, err := r.db.DB.Exec(query, g.ChannelType, nullIfEmpty(g.LineAccountID), nullIfEmpty(g.FacebookPageID), nullIfEmpty(g.WhatsappAccountID), nullIfEmpty(g.WahaAccountID), nullIfEmpty(g.TelegramAccountID), nullIfEmpty(g.InstagramAccountID), g.MessageText, g.ImageURL, g.QuickReplies, g.IsActive, g.CooldownMinutes, g.ID, g.TenantID)
 	return err
 }
 
@@ -203,6 +211,15 @@ func (r *Repository) GetActiveForTelegramAccount(telegramAccountID string) (*Gre
 	return scanGreeting(r.db.DB.QueryRow(query, telegramAccountID).Scan)
 }
 
+// GetActiveForInstagramAccount returns the active greeting message for an Instagram account (internal id)
+func (r *Repository) GetActiveForInstagramAccount(instagramAccountID string) (*GreetingMessage, error) {
+	query := selectColumns + `
+		WHERE g.instagram_account_id = $1 AND g.is_active = true
+		ORDER BY g.created_at ASC LIMIT 1
+	`
+	return scanGreeting(r.db.DB.QueryRow(query, instagramAccountID).Scan)
+}
+
 // GetActiveForChannel returns the active greeting for the given channel account
 func (r *Repository) GetActiveForChannel(channelType, accountID string) (*GreetingMessage, error) {
 	switch channelType {
@@ -212,6 +229,8 @@ func (r *Repository) GetActiveForChannel(channelType, accountID string) (*Greeti
 		return r.GetActiveForWhatsappAccount(accountID)
 	case "telegram":
 		return r.GetActiveForTelegramAccount(accountID)
+	case "instagram":
+		return r.GetActiveForInstagramAccount(accountID)
 	default:
 		return r.GetActiveForLineAccount(accountID)
 	}

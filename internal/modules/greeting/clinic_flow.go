@@ -35,10 +35,20 @@ type igSender struct {
 func (s *igSender) ChannelType() string { return "instagram" }
 func (s *igSender) ChannelName() string { return s.account.Username }
 func (s *igSender) SendText(recipientID, text string, quickReplies []string) error {
+	if r := []rune(text); len(r) > 1000 { // Instagram DM text limit
+		text = string(r[:997]) + "..."
+	}
+	if len(quickReplies) > 0 {
+		_, err := s.client.SendMessageWithQuickReplies(recipientID, text, quickReplies)
+		return err
+	}
 	_, err := s.client.SendMessage(recipientID, text)
 	return err
 }
-func (s *igSender) SendImage(recipientID, imageURL string) error { return nil }
+func (s *igSender) SendImage(recipientID, imageURL string) error {
+	_, err := s.client.SendImageMessage(recipientID, imageURL)
+	return err
+}
 func (s *igSender) SendFlexMessage(recipientID, altText string, contents map[string]interface{}) error {
 	_, err := s.client.SendMessage(recipientID, altText)
 	return err
@@ -59,6 +69,19 @@ func (s *Service) sendAndSaveText(sender MessageSender, customerID, conversation
 		Type:    "new_message",
 		Payload: map[string]interface{}{"conversationId": conversationID, "message": msg},
 	})
+}
+
+// instagramSender builds a sender for an Instagram account (internal id), or nil when unavailable.
+func (s *Service) instagramSender(accountID string) *igSender {
+	if s.instagramRepo == nil {
+		return nil
+	}
+	acc, err := s.instagramRepo.GetByID(accountID)
+	if err != nil {
+		log.Printf("[Greeting] Failed to get Instagram account %s: %v", accountID, err)
+		return nil
+	}
+	return &igSender{client: instagram.NewClient(acc.AccessToken, acc.InstagramAccountID), account: acc}
 }
 
 // HandleSlipImage verifies a payment slip image sent on any channel. Returns true when the
@@ -85,14 +108,11 @@ func (s *Service) HandleSlipImage(channel, accountID, customerID, conversationID
 		}
 		sender = &facebookSender{client: facebook.NewClient(page.PageAccessToken, page.PageID), page: page}
 	case "instagram":
-		if s.instagramRepo == nil {
+		igs := s.instagramSender(accountID)
+		if igs == nil {
 			return false
 		}
-		acc, err := s.instagramRepo.GetByID(accountID)
-		if err != nil {
-			return false
-		}
-		sender = &igSender{client: instagram.NewClient(acc.AccessToken, acc.InstagramAccountID), account: acc}
+		sender = igs
 	default:
 		return false
 	}

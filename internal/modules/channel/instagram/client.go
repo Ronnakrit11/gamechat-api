@@ -121,6 +121,52 @@ func (c *Client) SendMessage(recipientID, text string) (*SendMessageResponse, er
 	return &sendResp, nil
 }
 
+// SendMessageWithQuickReplies sends text with up to 13 quick-reply buttons (titles max 20 chars).
+func (c *Client) SendMessageWithQuickReplies(recipientID, text string, replies []string) (*SendMessageResponse, error) {
+	type quickReply struct {
+		ContentType string `json:"content_type"`
+		Title       string `json:"title"`
+		Payload     string `json:"payload"`
+	}
+	var qrs []quickReply
+	for _, r := range replies {
+		title := []rune(r)
+		if len(title) > 20 {
+			title = title[:20]
+		}
+		qrs = append(qrs, quickReply{ContentType: "text", Title: string(title), Payload: r})
+		if len(qrs) == 13 {
+			break
+		}
+	}
+	payload := map[string]interface{}{
+		"recipient": map[string]string{"id": recipientID},
+		"message":   map[string]interface{}{"text": text, "quick_replies": qrs},
+	}
+	jsonBody, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal request: %w", err)
+	}
+	url := fmt.Sprintf("%s/%s/messages?access_token=%s", baseURLForToken(c.AccessToken), c.InstagramAccountID, c.AccessToken)
+	resp, err := c.HTTPClient.Post(url, "application/json", bytes.NewBuffer(jsonBody))
+	if err != nil {
+		return nil, fmt.Errorf("failed to send message: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("API error: %s", string(body))
+	}
+	var sendResp SendMessageResponse
+	if err := json.Unmarshal(body, &sendResp); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+	return &sendResp, nil
+}
+
 // SendImageMessage sends an image attachment by public URL.
 func (c *Client) SendImageMessage(recipientID, imageURL string) (*SendMessageResponse, error) {
 	url := fmt.Sprintf("%s/%s/messages?access_token=%s", baseURLForToken(c.AccessToken), c.InstagramAccountID, c.AccessToken)
