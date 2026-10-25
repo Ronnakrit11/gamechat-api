@@ -433,7 +433,7 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	inboxGroup.Post("/:id/summarize", inboxHandler.SummarizeOrder)
 	inboxGroup.Put("/:id/bot", inboxHandler.ToggleBot)
 	inboxGroup.Put("/:id/customer-name", inboxHandler.UpdateCustomName)
-	messageService := message.NewService(messageRepo, lineService, whatsappService, wasenderService, tiktokshopService, facebookService, telegramService, hub)
+	messageService := message.NewService(messageRepo, lineService, whatsappService, wasenderService, tiktokshopService, facebookService, instagramService, telegramService, hub)
 	messageHandler := message.NewHandler(messageService)
 
 	inboxGroup.Get("/:id/messages", messageHandler.List)

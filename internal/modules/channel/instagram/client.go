@@ -108,6 +108,41 @@ func (c *Client) SendMessage(recipientID, text string) (*SendMessageResponse, er
 	return &sendResp, nil
 }
 
+// SendImageMessage sends an image attachment by public URL.
+func (c *Client) SendImageMessage(recipientID, imageURL string) (*SendMessageResponse, error) {
+	url := fmt.Sprintf("%s/%s/messages?access_token=%s", GraphAPIURL, c.InstagramAccountID, c.AccessToken)
+	payload := map[string]interface{}{
+		"recipient": map[string]string{"id": recipientID},
+		"message": map[string]interface{}{
+			"attachment": map[string]interface{}{
+				"type":    "image",
+				"payload": map[string]string{"url": imageURL},
+			},
+		},
+	}
+	jsonBody, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal request: %w", err)
+	}
+	resp, err := c.HTTPClient.Post(url, "application/json", bytes.NewBuffer(jsonBody))
+	if err != nil {
+		return nil, fmt.Errorf("failed to send image: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("API error: %s", string(body))
+	}
+	var sendResp SendMessageResponse
+	if err := json.Unmarshal(body, &sendResp); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+	return &sendResp, nil
+}
+
 type InstagramAccountInfo struct {
 	ID       string `json:"id"`
 	Username string `json:"username"`

@@ -163,6 +163,12 @@ func (r *Repository) GetOrCreateConversation(instagramAccountID, customerID, cus
 	return conv, nil
 }
 
+// GetConversationTarget returns the Instagram account row ID and the customer's IG-scoped ID for a conversation.
+func (r *Repository) GetConversationTarget(conversationID string) (accountID, customerID string, err error) {
+	err = r.db.DB.QueryRow(`SELECT COALESCE(instagram_account_id::text, ''), customer_id FROM conversations WHERE id = $1`, conversationID).Scan(&accountID, &customerID)
+	return
+}
+
 func (r *Repository) UpdateLastMessage(conversationID, message string) error {
 	query := `
 		UPDATE conversations
@@ -175,7 +181,7 @@ func (r *Repository) UpdateLastMessage(conversationID, message string) error {
 
 func (r *Repository) SaveMessage(msg *Message) error {
 	query := `
-		INSERT INTO messages (id, conversation_id, sender, content, image_url, timestamp, status)
+		INSERT INTO messages (id, conversation_id, sender, content, image_url, created_at, status)
 		VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6)
 		RETURNING id
 	`

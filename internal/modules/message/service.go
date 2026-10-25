@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/facebook"
+	"github.com/ronnakrit/chat-api/internal/modules/channel/instagram"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/line"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/telegram"
 	"github.com/ronnakrit/chat-api/internal/modules/channel/tiktokshop"
@@ -20,11 +21,12 @@ type Service struct {
 	wasenderService   *wasender.Service
 	tiktokshopService *tiktokshop.Service
 	facebookService   *facebook.Service
+	instagramService  *instagram.Service
 	telegramService   *telegram.Service
 	hub               *realtime.Hub
 }
 
-func NewService(repo *Repository, lineService *line.Service, whatsappService *whatsapp.Service, wasenderService *wasender.Service, tiktokshopService *tiktokshop.Service, facebookService *facebook.Service, telegramService *telegram.Service, hub *realtime.Hub) *Service {
+func NewService(repo *Repository, lineService *line.Service, whatsappService *whatsapp.Service, wasenderService *wasender.Service, tiktokshopService *tiktokshop.Service, facebookService *facebook.Service, instagramService *instagram.Service, telegramService *telegram.Service, hub *realtime.Hub) *Service {
 	return &Service{
 		repo:              repo,
 		lineService:       lineService,
@@ -32,6 +34,7 @@ func NewService(repo *Repository, lineService *line.Service, whatsappService *wh
 		wasenderService:   wasenderService,
 		tiktokshopService: tiktokshopService,
 		facebookService:   facebookService,
+		instagramService:  instagramService,
 		telegramService:   telegramService,
 		hub:               hub,
 	}
@@ -123,6 +126,22 @@ func (s *Service) Send(tenantID, conversationID, content, imageURL, platform, se
 			Timestamp:      timeNow(),
 		}
 		// Save to database
+		s.repo.CreateWithSenderName(msg)
+	} else if platform == "instagram" {
+		// Send via Instagram Messaging API
+		if err := s.instagramService.SendMessageByConversation(conversationID, content, imageURL); err != nil {
+			return nil, err
+		}
+		msg = &Message{
+			ID:             generateUUID(),
+			ConversationID: conversationID,
+			Content:        content,
+			ImageURL:       imageURL,
+			Sender:         "agent",
+			SenderName:     senderName,
+			Status:         "sent",
+			Timestamp:      timeNow(),
+		}
 		s.repo.CreateWithSenderName(msg)
 	} else if platform == "telegram" {
 		// Send via Telegram Bot API

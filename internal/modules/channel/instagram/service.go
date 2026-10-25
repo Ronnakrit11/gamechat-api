@@ -1,5 +1,7 @@
 package instagram
 
+import "fmt"
+
 type Service struct {
 	repo *Repository
 }
@@ -57,6 +59,37 @@ func (s *Service) Update(account *InstagramAccount) error {
 
 func (s *Service) Delete(id string) error {
 	return s.repo.Delete(id)
+}
+
+// SendMessageByConversation replies in an Instagram conversation (text, or image with optional caption).
+func (s *Service) SendMessageByConversation(conversationID, text, imageURL string) error {
+	accountID, customerID, err := s.repo.GetConversationTarget(conversationID)
+	if err != nil {
+		return fmt.Errorf("failed to get conversation: %w", err)
+	}
+	if accountID == "" {
+		return fmt.Errorf("conversation is not from Instagram")
+	}
+	account, err := s.repo.GetByID(accountID)
+	if err != nil {
+		return fmt.Errorf("failed to get instagram account: %w", err)
+	}
+	client := NewClient(account.AccessToken, account.InstagramAccountID)
+	if imageURL != "" {
+		if _, err := client.SendImageMessage(customerID, imageURL); err != nil {
+			return fmt.Errorf("failed to send image: %w", err)
+		}
+		if text != "" {
+			if _, err := client.SendMessage(customerID, text); err != nil {
+				return fmt.Errorf("failed to send caption: %w", err)
+			}
+		}
+		return nil
+	}
+	if _, err := client.SendMessage(customerID, text); err != nil {
+		return fmt.Errorf("failed to send message: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) SendMessage(accountID, recipientID, text string) error {
