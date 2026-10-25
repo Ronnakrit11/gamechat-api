@@ -49,6 +49,10 @@ func (s *Service) GetByInstagramAccountID(instagramAccountID string) (*Instagram
 	return s.repo.GetByInstagramAccountID(instagramAccountID)
 }
 
+func (s *Service) Upsert(account *InstagramAccount) error {
+	return s.repo.Upsert(account)
+}
+
 func (s *Service) Create(account *InstagramAccount) error {
 	return s.repo.Create(account)
 }

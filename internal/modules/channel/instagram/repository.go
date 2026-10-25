@@ -108,6 +108,21 @@ func (r *Repository) Create(account *InstagramAccount) error {
 	).Scan(&account.ID, &account.CreatedAt, &account.UpdatedAt)
 }
 
+// Upsert stores a connected account, replacing the token/owner when the same Instagram
+// account is reconnected (e.g. moving from Facebook Login to Instagram Login).
+func (r *Repository) Upsert(account *InstagramAccount) error {
+	query := `
+		INSERT INTO instagram_accounts (id, tenant_id, user_id, name, instagram_account_id, username, access_token, status, created_at, updated_at)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $8)
+		ON CONFLICT (instagram_account_id) DO UPDATE
+		SET tenant_id = EXCLUDED.tenant_id, user_id = EXCLUDED.user_id, name = EXCLUDED.name, username = EXCLUDED.username,
+		    access_token = EXCLUDED.access_token, status = EXCLUDED.status, updated_at = EXCLUDED.updated_at
+		RETURNING id, created_at, updated_at
+	`
+	return r.db.DB.QueryRow(query, account.TenantID, account.UserID, account.Name, account.InstagramAccountID,
+		account.Username, account.AccessToken, account.Status, time.Now()).Scan(&account.ID, &account.CreatedAt, &account.UpdatedAt)
+}
+
 func (r *Repository) Update(account *InstagramAccount) error {
 	query := `
 		UPDATE instagram_accounts

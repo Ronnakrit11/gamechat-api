@@ -1,8 +1,12 @@
 package instagram
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"log"
+	"os"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -62,6 +66,13 @@ func (h *WebhookHandler) Handle(c *fiber.Ctx) error {
 	// Handle verification
 	if c.Method() == "GET" {
 		return h.Verify(c)
+	}
+
+	if !validSignature(c.Body(), c.Get("X-Hub-Signature-256")) {
+		log.Printf("Instagram webhook: X-Hub-Signature-256 does not match INSTAGRAM_APP_SECRET")
+		if os.Getenv("INSTAGRAM_WEBHOOK_STRICT") == "true" {
+			return c.SendStatus(fiber.StatusForbidden)
+		}
 	}
 
 	// Handle webhook event
@@ -224,4 +235,18 @@ func (h *WebhookHandler) Verify(c *fiber.Ctx) error {
 
 	log.Printf("Instagram webhook verification failed: mode=%s, token=%s", mode, token)
 	return c.Status(fiber.StatusForbidden).SendString("Verification failed")
+}
+
+// validSignature checks Meta's HMAC of the raw body. It returns true when no secret is configured
+// or no signature header is present, so a missing/mistyped secret never silently drops messages;
+// set INSTAGRAM_WEBHOOK_STRICT=true to reject mismatches.
+func validSignature(body []byte, header string) bool {
+	secret := os.Getenv("INSTAGRAM_APP_SECRET")
+	if secret == "" || header == "" {
+		return true
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	expected := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	return hmac.Equal([]byte(expected), []byte(header))
 }

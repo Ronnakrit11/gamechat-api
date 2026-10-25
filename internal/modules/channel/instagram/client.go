@@ -6,12 +6,25 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
 const maxResponseBodyBytes = 1 << 20 // 1 MB
 
 const GraphAPIURL = "https://graph.facebook.com/v21.0"
+
+// InstagramGraphURL serves "Instagram API with Instagram Login" tokens.
+const InstagramGraphURL = "https://graph.instagram.com/v21.0"
+
+// baseURLForToken picks the Graph host: Instagram Login user tokens start with "IG",
+// Facebook Login page tokens start with "EAA".
+func baseURLForToken(token string) string {
+	if strings.HasPrefix(token, "IG") {
+		return InstagramGraphURL
+	}
+	return GraphAPIURL
+}
 
 type Client struct {
 	AccessToken        string
@@ -34,7 +47,7 @@ type UserProfile struct {
 }
 
 func (c *Client) GetUserProfile(userID string) (*UserProfile, error) {
-	url := fmt.Sprintf("%s/%s?fields=id,username,name&access_token=%s", GraphAPIURL, userID, c.AccessToken)
+	url := fmt.Sprintf("%s/%s?fields=name,username&access_token=%s", baseURLForToken(c.AccessToken), userID, c.AccessToken)
 
 	resp, err := c.HTTPClient.Get(url)
 	if err != nil {
@@ -74,7 +87,7 @@ type SendMessageResponse struct {
 }
 
 func (c *Client) SendMessage(recipientID, text string) (*SendMessageResponse, error) {
-	url := fmt.Sprintf("%s/%s/messages?access_token=%s", GraphAPIURL, c.InstagramAccountID, c.AccessToken)
+	url := fmt.Sprintf("%s/%s/messages?access_token=%s", baseURLForToken(c.AccessToken), c.InstagramAccountID, c.AccessToken)
 
 	reqBody := SendMessageRequest{}
 	reqBody.Recipient.ID = recipientID
@@ -110,7 +123,7 @@ func (c *Client) SendMessage(recipientID, text string) (*SendMessageResponse, er
 
 // SendImageMessage sends an image attachment by public URL.
 func (c *Client) SendImageMessage(recipientID, imageURL string) (*SendMessageResponse, error) {
-	url := fmt.Sprintf("%s/%s/messages?access_token=%s", GraphAPIURL, c.InstagramAccountID, c.AccessToken)
+	url := fmt.Sprintf("%s/%s/messages?access_token=%s", baseURLForToken(c.AccessToken), c.InstagramAccountID, c.AccessToken)
 	payload := map[string]interface{}{
 		"recipient": map[string]string{"id": recipientID},
 		"message": map[string]interface{}{
