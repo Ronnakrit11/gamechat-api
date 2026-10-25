@@ -2,6 +2,7 @@ package tiktokshop
 
 import (
 	"errors"
+	"os"
 	"time"
 
 	"github.com/google/uuid"
@@ -42,6 +43,29 @@ func (s *Service) Create(tenantID, name, appKey, appSecret string) (*TikTokShopA
 	// Don't return secrets
 	account.AppSecret = ""
 	return account, nil
+}
+
+// PlatformCredentials returns the ISV app credentials configured on the server. Sellers never see
+// them: they only authorize our app through the Partner Center authorization link.
+func PlatformCredentials() (appKey, appSecret, serviceID string) {
+	return os.Getenv("TIKTOK_APP_KEY"), os.Getenv("TIKTOK_APP_SECRET"), os.Getenv("TIKTOK_SERVICE_ID")
+}
+
+func PlatformConfigured() bool {
+	k, s, _ := PlatformCredentials()
+	return k != "" && s != ""
+}
+
+// CreatePlatformAccount creates a pending account that uses the platform app credentials.
+func (s *Service) CreatePlatformAccount(tenantID, name string) (*TikTokShopAccount, error) {
+	key, secret, _ := PlatformCredentials()
+	if key == "" || secret == "" {
+		return nil, errors.New("TikTok Shop app is not configured on the server")
+	}
+	if name == "" {
+		name = "TikTok Shop"
+	}
+	return s.Create(tenantID, name, key, secret)
 }
 
 func (s *Service) GetByID(tenantID, id string) (*TikTokShopAccount, error) {

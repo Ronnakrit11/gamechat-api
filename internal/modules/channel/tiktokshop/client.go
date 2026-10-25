@@ -53,6 +53,16 @@ func (c *Client) GetAuthURL(redirectURI, state string) string {
 	return AuthURL + "?" + params.Encode()
 }
 
+// GetAuthURLForService builds the seller authorization link of a Partner Center service
+// (https://services.tiktokshop.com/open/authorize?service_id=...). The redirect URL is the one
+// registered on the service, so sellers only log in to Seller Center and approve.
+func GetAuthURLForService(serviceID, state string) string {
+	params := url.Values{}
+	params.Set("service_id", serviceID)
+	params.Set("state", state)
+	return AuthURL + "?" + params.Encode()
+}
+
 // ExchangeCodeForToken exchanges authorization code for access token
 func (c *Client) ExchangeCodeForToken(code string) (*TokenResponse, error) {
 	params := url.Values{}
@@ -128,7 +138,7 @@ func (c *Client) RefreshAccessToken(refreshToken string) (*TokenResponse, error)
 // GetAuthorizedShops gets the list of authorized shops
 func (c *Client) GetAuthorizedShops() ([]Shop, error) {
 	endpoint := "/authorization/202309/shops"
-	
+
 	resp, err := c.makeRequest("GET", endpoint, nil, nil)
 	if err != nil {
 		return nil, err
@@ -156,7 +166,7 @@ func (c *Client) GetAuthorizedShops() ([]Shop, error) {
 // SendMessage sends a message to a customer
 func (c *Client) SendMessage(conversationID, content string) error {
 	endpoint := "/customer_service/202309/conversations/" + conversationID + "/messages"
-	
+
 	payload := map[string]interface{}{
 		"type": "TEXT",
 		"content": map[string]string{
@@ -172,7 +182,7 @@ func (c *Client) SendMessage(conversationID, content string) error {
 // GetConversations gets the list of customer service conversations
 func (c *Client) GetConversations(pageSize int, pageToken string) (*ConversationsResponse, error) {
 	endpoint := "/customer_service/202309/conversations"
-	
+
 	query := map[string]string{
 		"page_size": strconv.Itoa(pageSize),
 	}
@@ -205,7 +215,7 @@ func (c *Client) GetConversations(pageSize int, pageToken string) (*Conversation
 // GetMessages gets messages from a conversation
 func (c *Client) GetMessages(conversationID string, pageSize int, pageToken string) (*MessagesResponse, error) {
 	endpoint := "/customer_service/202309/conversations/" + conversationID + "/messages"
-	
+
 	query := map[string]string{
 		"page_size": strconv.Itoa(pageSize),
 	}
@@ -237,7 +247,7 @@ func (c *Client) GetMessages(conversationID string, pageSize int, pageToken stri
 
 func (c *Client) makeRequest(method, endpoint string, query map[string]string, body []byte) ([]byte, error) {
 	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
-	
+
 	// Build query parameters
 	params := url.Values{}
 	params.Set("app_key", c.AppKey)
@@ -329,11 +339,11 @@ type TokenResponse struct {
 }
 
 type Shop struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Region   string `json:"region"`
-	Cipher   string `json:"cipher"`
-	Code     string `json:"code"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Region     string `json:"region"`
+	Cipher     string `json:"cipher"`
+	Code       string `json:"code"`
 	SellerType string `json:"seller_type"`
 }
 
@@ -343,11 +353,11 @@ type ConversationsResponse struct {
 }
 
 type TikTokConversation struct {
-	ConversationID string `json:"conversation_id"`
-	BuyerUserID    string `json:"buyer_user_id"`
-	BuyerNickname  string `json:"buyer_nickname"`
-	BuyerAvatar    string `json:"buyer_avatar"`
-	LastMessageTime int64 `json:"last_message_time"`
+	ConversationID  string `json:"conversation_id"`
+	BuyerUserID     string `json:"buyer_user_id"`
+	BuyerNickname   string `json:"buyer_nickname"`
+	BuyerAvatar     string `json:"buyer_avatar"`
+	LastMessageTime int64  `json:"last_message_time"`
 }
 
 type MessagesResponse struct {
@@ -356,9 +366,9 @@ type MessagesResponse struct {
 }
 
 type TikTokMessage struct {
-	MessageID   string `json:"message_id"`
-	Type        string `json:"type"`
-	Content     string `json:"content"`
-	SenderType  string `json:"sender_type"`
-	CreateTime  int64  `json:"create_time"`
+	MessageID  string `json:"message_id"`
+	Type       string `json:"type"`
+	Content    string `json:"content"`
+	SenderType string `json:"sender_type"`
+	CreateTime int64  `json:"create_time"`
 }

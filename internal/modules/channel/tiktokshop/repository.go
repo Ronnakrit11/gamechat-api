@@ -24,19 +24,19 @@ type TikTokShopAccount struct {
 }
 
 type Conversation struct {
-	ID                   string    `json:"id"`
-	TenantID             string    `json:"tenant_id"`
-	TikTokShopAccountID  string    `json:"tiktok_shop_account_id"`
-	TikTokShopAccountName string   `json:"tiktok_shop_account_name"`
-	CustomerID           string    `json:"customer_id"`
-	CustomerName         string    `json:"customer_name"`
-	CustomerAvatar       string    `json:"customer_avatar,omitempty"`
-	LastMessage          string    `json:"last_message,omitempty"`
-	LastMessageAt        time.Time `json:"last_message_at,omitempty"`
-	UnreadCount          int       `json:"unread_count"`
-	Status               string    `json:"status"`
-	CreatedAt            time.Time `json:"created_at"`
-	UpdatedAt            time.Time `json:"updated_at"`
+	ID                    string    `json:"id"`
+	TenantID              string    `json:"tenant_id"`
+	TikTokShopAccountID   string    `json:"tiktok_shop_account_id"`
+	TikTokShopAccountName string    `json:"tiktok_shop_account_name"`
+	CustomerID            string    `json:"customer_id"`
+	CustomerName          string    `json:"customer_name"`
+	CustomerAvatar        string    `json:"customer_avatar,omitempty"`
+	LastMessage           string    `json:"last_message,omitempty"`
+	LastMessageAt         time.Time `json:"last_message_at,omitempty"`
+	UnreadCount           int       `json:"unread_count"`
+	Status                string    `json:"status"`
+	CreatedAt             time.Time `json:"created_at"`
+	UpdatedAt             time.Time `json:"updated_at"`
 }
 
 type Message struct {
@@ -228,6 +228,16 @@ func (r *Repository) UpdateTokens(id, accessToken, refreshToken, shopID, shopCip
 		accessToken, refreshToken, shopID, shopCipher, shopName, expiresAt, time.Now(), id,
 	)
 	return err
+}
+
+// GetByShopID returns the most recently connected account for a TikTok shop (webhooks identify shops, not accounts).
+func (r *Repository) GetByShopID(shopID string) (*TikTokShopAccount, error) {
+	var id string
+	err := r.db.DB.QueryRow(`SELECT id FROM tiktok_shop_accounts WHERE shop_id = $1 AND status = 'active' ORDER BY updated_at DESC LIMIT 1`, shopID).Scan(&id)
+	if err != nil {
+		return nil, err
+	}
+	return r.GetByIDWithSecret(id)
 }
 
 func (r *Repository) Delete(tenantID, id string) error {

@@ -325,6 +325,8 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 	tiktokshopWebhook := tiktokshop.NewWebhookHandler(tiktokshopRepo, hub, r2)
 
 	tiktokshopGroup := api.Group("/channels/tiktokshop", middleware.Protected(cfg.JWTSecret))
+	tiktokshopGroup.Get("/config", tiktokshopHandler.GetConfig)
+	tiktokshopGroup.Post("/connect", tiktokshopHandler.Connect)
 	tiktokshopGroup.Get("/", tiktokshopHandler.List)
 	tiktokshopGroup.Post("/", tiktokshopHandler.Create)
 	tiktokshopGroup.Get("/:id", tiktokshopHandler.Get)
@@ -338,6 +340,7 @@ func SetupRoutes(ctx context.Context, app *fiber.App, db *storage.Postgres, rdb 
 
 	// TikTok Shop webhook (public)
 	app.Post("/webhook/tiktokshop/:accountId", tiktokshopWebhook.Handle)
+	app.Post("/webhook/tiktokshop", tiktokshopWebhook.Handle) // app-wide URL: shop resolved from payload
 
 	// Facebook Messenger channel routes
 	facebookRepo := facebook.NewRepository(db)

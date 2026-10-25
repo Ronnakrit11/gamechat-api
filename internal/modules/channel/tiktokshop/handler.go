@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"log"
+	"os"
+	"strings"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/ronnakrit/chat-api/internal/http/middleware"
@@ -145,6 +147,43 @@ func (h *Handler) GetWebhookURL(c *fiber.Ctx) error {
 
 // OAuth flow handlers
 
+// GetConfig tells the UI whether sellers can connect with one click (platform credentials set).
+func (h *Handler) GetConfig(c *fiber.Ctx) error {
+	return c.JSON(fiber.Map{"platformConfigured": PlatformConfigured()})
+}
+
+// Connect creates a pending account and returns the seller authorization link (no App Key/Secret needed).
+func (h *Handler) Connect(c *fiber.Ctx) error {
+	tenantID := middleware.GetTenantID(c)
+
+	var req struct {
+		Name string `json:"name"`
+	}
+	_ = c.BodyParser(&req)
+
+	account, err := h.service.CreatePlatformAccount(tenantID, req.Name)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": true, "message": err.Error()})
+	}
+	return c.JSON(fiber.Map{
+		"accountId": account.ID,
+		"authUrl":   h.authURLFor(c, account),
+	})
+}
+
+// authURLFor builds the authorization link; uses the Partner Center service link when TIKTOK_SERVICE_ID is set.
+func (h *Handler) authURLFor(c *fiber.Ctx, account *TikTokShopAccount) string {
+	stateBytes := make([]byte, 16)
+	rand.Read(stateBytes)
+	state := account.ID + ":" + hex.EncodeToString(stateBytes)
+
+	if _, _, serviceID := PlatformCredentials(); serviceID != "" && account.AppKey == os.Getenv("TIKTOK_APP_KEY") {
+		return GetAuthURLForService(serviceID, state)
+	}
+	redirectURI := c.BaseURL() + "/api/channels/tiktokshop/oauth/callback"
+	return NewClient(account.AppKey, account.AppSecret, "", "").GetAuthURL(redirectURI, state)
+}
+
 func (h *Handler) GetAuthURL(c *fiber.Ctx) error {
 	tenantID := middleware.GetTenantID(c)
 	id := c.Params("id")
@@ -157,17 +196,11 @@ func (h *Handler) GetAuthURL(c *fiber.Ctx) error {
 		})
 	}
 
-	// Generate state with account ID
-	stateBytes := make([]byte, 16)
-	rand.Read(stateBytes)
-	state := id + ":" + hex.EncodeToString(stateBytes)
-
-	// Build redirect URI
-	baseURL := c.BaseURL()
-	redirectURI := baseURL + "/api/channels/tiktokshop/oauth/callback"
-
-	client := NewClient(account.AppKey, account.AppSecret, "", "")
-	authURL := client.GetAuthURL(redirectURI, state)
+	authURL := h.authURLFor(c, account)
+	state := ""
+	if i := strings.Index(authURL, "state="); i >= 0 {
+		state = authURL[i+len("state="):]
+	}
 
 	return c.JSON(fiber.Map{
 		"authUrl": authURL,

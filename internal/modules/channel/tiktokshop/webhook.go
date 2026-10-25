@@ -51,15 +51,25 @@ const (
 
 func (h *WebhookHandler) Handle(c *fiber.Ctx) error {
 	accountID := c.Params("accountId")
-	log.Printf("TikTok Shop webhook received for account: %s", accountID)
+	log.Printf("TikTok Shop webhook received for account: %q", accountID)
 
-	// Get account
-	account, err := h.repo.GetByIDWithSecret(accountID)
+	var account *TikTokShopAccount
+	var err error
+	if accountID != "" {
+		account, err = h.repo.GetByIDWithSecret(accountID)
+	} else {
+		// One app-wide webhook URL: identify the seller's account by the shop id in the payload.
+		var peek WebhookPayload
+		if jerr := json.Unmarshal(c.Body(), &peek); jerr != nil || peek.ShopID == "" {
+			log.Printf("TikTok Shop webhook without account id or shop_id: %s", string(c.Body()))
+			return c.Status(fiber.StatusOK).JSON(fiber.Map{"received": true})
+		}
+		account, err = h.repo.GetByShopID(peek.ShopID)
+	}
 	if err != nil {
-		log.Printf("TikTok Shop account not found for ID: %s, error: %v", accountID, err)
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": "Account not found",
-		})
+		log.Printf("TikTok Shop account not found (id=%q): %v", accountID, err)
+		// 200 so TikTok does not keep retrying events for shops we do not serve
+		return c.Status(fiber.StatusOK).JSON(fiber.Map{"received": false})
 	}
 
 	// Verify webhook signature
